@@ -61,6 +61,10 @@ type RRset struct {
 // New returns a client. The HTTP client supplies retries and rate limiting;
 // deSEC allows two record-set writes per second per domain. createToken may
 // be empty: then CreateDomain refuses, and every other call works.
+//
+// The base URL is https. A token goes to its host and to no other, a host
+// a redirect leads to included, and never in cleartext. The HTTP client is
+// left as it is.
 func New(httpClient *http.Client, baseURL, token, createToken string) (*Client, error) {
 	api, err := call.New(vendor, httpClient, baseURL, scheme, token, maxResponseBytes)
 	if err != nil {

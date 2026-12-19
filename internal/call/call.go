@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/url"
 
+	"go.farcloser.world/xhttp"
+
 	"go.farcloser.world/fragglerock"
 )
 
@@ -20,16 +22,20 @@ const messageLimit = 4 << 10
 
 // API is one vendor's API under one token.
 type API struct {
-	vendor        string
-	client        *http.Client
-	base          *url.URL
-	authorization string
-	limit         int64
+	vendor string
+	client *http.Client
+	base   *url.URL
+	limit  int64
 }
 
 // New returns the API of vendor at baseURL, which every path of a request
 // follows, reached through client with the token under scheme. No answer
 // is read past limit bytes.
+//
+// The token is a credential of xhttp's for the base URL's host: it goes to
+// that host, over https, and with no request a redirect leads elsewhere.
+// The client is the caller's and is left as it is: the API has a copy of
+// it, on the same transport.
 func New(vendor string, client *http.Client, baseURL, scheme, token string, limit int64) (*API, error) {
 	if client == nil {
 		return nil, fmt.Errorf("%w: %s: no HTTP client", fragglerock.ErrInvalid, vendor)
@@ -40,11 +46,24 @@ func New(vendor string, client *http.Client, baseURL, scheme, token string, limi
 		return nil, fmt.Errorf("%w: %s: base URL %q: %w", fragglerock.ErrInvalid, vendor, baseURL, err)
 	}
 
-	if token == "" {
-		return nil, fmt.Errorf("%w: %s: empty token", fragglerock.ErrInvalid, vendor)
+	if base.Scheme != "https" {
+		return nil, fmt.Errorf("%w: %s: base URL %q is not https", fragglerock.ErrInvalid, vendor, baseURL)
 	}
 
-	return &API{vendor: vendor, client: client, base: base, authorization: scheme + " " + token, limit: limit}, nil
+	credential, err := xhttp.NewCredential(scheme, token, base.Host)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", fragglerock.ErrInvalid, vendor, err)
+	}
+
+	transport := client.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+
+	authorized := *client
+	authorized.Transport = xhttp.Authorize(transport, credential)
+
+	return &API{vendor: vendor, client: &authorized, base: base, limit: limit}, nil
 }
 
 // Do makes the request and decodes its answer into out. A body that is
@@ -87,7 +106,6 @@ func (a *API) send(ctx context.Context, method, path string, body, out any, once
 		req.GetBody = nil
 	}
 
-	req.Header.Set("Authorization", a.authorization)
 	req.Header.Set("Accept", "application/json")
 
 	if body != nil {

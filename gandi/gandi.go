@@ -77,7 +77,9 @@ type Dates struct {
 	RegistryEndsAt *time.Time `json:"registry_ends_at"` //nolint:tagliatelle // the API spells it registry_ends_at
 }
 
-// New returns a client.
+// New returns a client. The base URL is https. The token goes to its host
+// and to no other, a host a redirect leads to included, and never in
+// cleartext. The HTTP client is left as it is.
 func New(httpClient *http.Client, baseURL, token string) (*Client, error) {
 	api, err := call.New(vendor, httpClient, baseURL, scheme, token, maxResponseBytes)
 	if err != nil {

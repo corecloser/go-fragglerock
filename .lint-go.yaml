@@ -68,6 +68,13 @@
 golangci:
   linters:
     settings:
+      depguard:
+        rules:
+          main:
+            # The clients stand on go-xhttp, and on nothing else beside the
+            # baseline's $gostd.
+            allow:
+              - go.farcloser.world/xhttp
       wrapcheck:
         # An error of the module's own request path names the vendor, the
         # method and the path already: a vendor's package returns it as it is.

@@ -30,7 +30,7 @@ func TestNameserversAndKeys(t *testing.T) {
 		deleted string
 	)
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer pat" {
 			http.Error(w, "no token", http.StatusForbidden)
 
@@ -130,7 +130,7 @@ func TestNameserversAndKeys(t *testing.T) {
 func TestDomainReadsTheRegistration(t *testing.T) {
 	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v5/domain/domains/example.org":
 			_, _ = io.WriteString(w, `{

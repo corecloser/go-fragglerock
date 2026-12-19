@@ -62,7 +62,7 @@ func TestATokenIsCreatedByOneRequest(t *testing.T) {
 	} {
 		var creations, reads atomic.Int32
 
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case r.Method == http.MethodPost:
 				creations.Add(1)

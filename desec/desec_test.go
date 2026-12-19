@@ -25,7 +25,7 @@ func TestNewRejectsEmptyToken(t *testing.T) {
 func TestGetDomain(t *testing.T) {
 	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Token secret" {
 			http.Error(w, "no token", http.StatusUnauthorized)
 
@@ -84,7 +84,7 @@ func TestPutRRsetsIsOneBulkRequest(t *testing.T) {
 		calls  int
 	)
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		method, path = r.Method, r.URL.Path
 
@@ -129,7 +129,7 @@ func TestPutRRsetsIsOneBulkRequest(t *testing.T) {
 func TestErrorBodyIsReported(t *testing.T) {
 	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `[{"records":["Record content of type CNAME needs a trailing dot."]}]`, http.StatusBadRequest)
 	}))
 	defer srv.Close()
@@ -165,7 +165,7 @@ func TestCreateDomainUsesTheCreationToken(t *testing.T) {
 
 	var seen string
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = r.Header.Get("Authorization")
 
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/domains/" {
@@ -222,7 +222,7 @@ func TestCreateDomainUsesTheCreationToken(t *testing.T) {
 func TestARefusalKeepsTheStartOfItsBody(t *testing.T) {
 	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = io.WriteString(w, "the start"+strings.Repeat(" and more", 1<<16))
 	}))
@@ -249,7 +249,7 @@ func TestARefusalKeepsTheStartOfItsBody(t *testing.T) {
 func TestASuccessThatIsNotTheAPIs(t *testing.T) {
 	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "<html>a portal</html>")
 	}))
 	defer srv.Close()
@@ -261,5 +261,76 @@ func TestASuccessThatIsNotTheAPIs(t *testing.T) {
 
 	if _, err = c.GetDomain(t.Context(), "example.org"); !errors.Is(err, fragglerock.ErrUnexpected) {
 		t.Fatalf("err = %v, want ErrUnexpected", err)
+	}
+}
+
+// A redirect to another host takes the request there and not the token:
+// the host is told apart by its port too, which net/http's own rule for
+// an Authorization header is not.
+func TestARedirectElsewhereCarriesNoToken(t *testing.T) {
+	t.Parallel()
+
+	elsewhereSaw, elsewhereAsked := "", 0
+
+	elsewhere := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		elsewhereAsked++
+		elsewhereSaw = r.Header.Get("Authorization")
+
+		_, _ = io.WriteString(w, `{"name":"example.org"}`)
+	}))
+	defer elsewhere.Close()
+
+	var saw string
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		saw = r.Header.Get("Authorization")
+
+		http.Redirect(w, r, elsewhere.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+
+	c, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "secret", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err = c.GetDomain(t.Context(), "example.org"); err != nil {
+		t.Fatalf("GetDomain: %v", err)
+	}
+
+	if saw != "Token secret" || elsewhereAsked != 1 || elsewhereSaw != "" {
+		t.Fatalf("the API saw %q; the other host was asked %d times and saw %q", saw, elsewhereAsked, elsewhereSaw)
+	}
+}
+
+// A token is not given to a client that would send it in cleartext, and
+// the caller's HTTP client is its own still, whatever was made of it.
+func TestWhatAClientIsMadeOf(t *testing.T) {
+	t.Parallel()
+
+	for name, base := range map[string]string{
+		"cleartext": "http://desec.example/api/v1/",
+		"no scheme": "desec.example/api/v1/",
+		"no host":   "https:///api/v1/",
+		"no URL":    "://",
+	} {
+		if _, err := desec.New(http.DefaultClient, base, "secret", ""); !errors.Is(err, fragglerock.ErrInvalid) {
+			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
+		}
+	}
+
+	if _, err := desec.New(nil, desec.DefaultBaseURL, "secret", ""); !errors.Is(err, fragglerock.ErrInvalid) {
+		t.Errorf("no client: err = %v, want ErrInvalid", err)
+	}
+
+	if _, err := desec.New(http.DefaultClient, desec.DefaultBaseURL, "sec\nret", ""); !errors.Is(
+		err, fragglerock.ErrInvalid,
+	) || strings.Contains(err.Error(), "ret") {
+		t.Errorf("a token of two lines: err = %v, want ErrInvalid without the token", err)
+	}
+
+	mine := &http.Client{}
+	if _, err := desec.New(mine, desec.DefaultBaseURL, "secret", ""); err != nil || mine.Transport != nil {
+		t.Errorf("err = %v, and the caller's transport is now %v", err, mine.Transport)
 	}
 }
