@@ -103,7 +103,16 @@ func New(vendor Vendor, client *http.Client, baseURL, token string) (*API, error
 // nothing is sent. A body that is not nil is sent as JSON; an out that is
 // nil reads no answer.
 func (a *API) Do(ctx context.Context, method string, path []string, body, out any) error {
-	return a.send(ctx, method, path, body, out, false)
+	_, err := a.send(ctx, method, path, nil, body, out, false)
+
+	return err
+}
+
+// Get reads the path with a query, decodes the answer into out, and
+// returns the answer's header with it: where a vendor says what follows a
+// page of a list.
+func (a *API) Get(ctx context.Context, path []string, query url.Values, out any) (http.Header, error) {
+	return a.send(ctx, http.MethodGet, path, query, nil, out, false)
 }
 
 // Once is Do for a request that must not reach the vendor twice, a
@@ -111,7 +120,9 @@ func (a *API) Do(ctx context.Context, method string, path []string, body, out an
 // again, which is what a client that sends a request again needs of one:
 // whatever the caller's client retries, it does not retry this.
 func (a *API) Once(ctx context.Context, method string, path []string, body, out any) error {
-	return a.send(ctx, method, path, body, out, true)
+	_, err := a.send(ctx, method, path, nil, body, out, true)
+
+	return err
 }
 
 // escaped is the path as a URL writes it. A segment that is empty, or
@@ -144,10 +155,17 @@ func (a *API) escaped(path []string) (string, error) {
 	return written.String(), nil
 }
 
-func (a *API) send(ctx context.Context, method string, segments []string, body, out any, once bool) error {
+func (a *API) send(
+	ctx context.Context, method string, segments []string, query url.Values, body, out any, once bool,
+) (http.Header, error) {
 	path, err := a.escaped(segments)
 	if err != nil {
-		return err
+		return nil, err
+	}
+
+	target := a.base + path
+	if query != nil {
+		target += "?" + query.Encode()
 	}
 
 	var payload io.Reader
@@ -155,15 +173,15 @@ func (a *API) send(ctx context.Context, method string, segments []string, body, 
 	if body != nil {
 		encoded, encodeErr := json.Marshal(body)
 		if encodeErr != nil {
-			return fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrInvalid, a.vendor.Name, method, path, encodeErr)
+			return nil, fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrInvalid, a.vendor.Name, method, path, encodeErr)
 		}
 
 		payload = bytes.NewReader(encoded)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, a.base+path, payload)
+	req, err := http.NewRequestWithContext(ctx, method, target, payload)
 	if err != nil {
-		return fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrInvalid, a.vendor.Name, method, path, err)
+		return nil, fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrInvalid, a.vendor.Name, method, path, err)
 	}
 
 	if once {
@@ -178,7 +196,7 @@ func (a *API) send(ctx context.Context, method string, segments []string, body, 
 
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s: %s %s: %w", a.vendor.Name, method, path, err)
+		return nil, fmt.Errorf("%s: %s %s: %w", a.vendor.Name, method, path, err)
 	}
 
 	defer func() { _ = resp.Body.Close() }()
@@ -186,11 +204,11 @@ func (a *API) send(ctx context.Context, method string, segments []string, body, 
 	// The cap keeps a wrong endpoint from streaming for ever.
 	data, err := io.ReadAll(io.LimitReader(resp.Body, a.vendor.Limit))
 	if err != nil {
-		return fmt.Errorf("%s: %s %s: reading the answer: %w", a.vendor.Name, method, path, err)
+		return nil, fmt.Errorf("%s: %s %s: reading the answer: %w", a.vendor.Name, method, path, err)
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return &fragglerock.Error{
+		return nil, &fragglerock.Error{
 			Vendor:  a.vendor.Name,
 			Method:  method,
 			Path:    path,
@@ -200,12 +218,12 @@ func (a *API) send(ctx context.Context, method string, segments []string, body, 
 	}
 
 	if out == nil {
-		return nil
+		return resp.Header, nil
 	}
 
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrUnexpected, a.vendor.Name, method, path, err)
+		return nil, fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrUnexpected, a.vendor.Name, method, path, err)
 	}
 
-	return nil
+	return resp.Header, nil
 }
