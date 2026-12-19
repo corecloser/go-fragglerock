@@ -8,8 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/mycophonic/primordium/fault"
-
+	"go.farcloser.world/fragglerock"
 	"go.farcloser.world/fragglerock/gandi"
 )
 
@@ -17,8 +16,8 @@ func TestNewRejectsEmptyToken(t *testing.T) {
 	t.Parallel()
 
 	_, err := gandi.New(http.DefaultClient, gandi.DefaultBaseURL, "")
-	if !errors.Is(err, fault.ErrInvalidArgument) {
-		t.Fatalf("err = %v, want ErrInvalidArgument", err)
+	if !errors.Is(err, fragglerock.ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalid", err)
 	}
 }
 
@@ -108,7 +107,7 @@ func TestNameserversAndKeys(t *testing.T) {
 	}
 
 	_, err = c.Nameservers(ctx, "absent.org")
-	if !errors.Is(err, fault.ErrNotFound) {
+	if !errors.Is(err, fragglerock.ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
 
@@ -118,8 +117,11 @@ func TestNameserversAndKeys(t *testing.T) {
 	}
 
 	_, err = bad.Nameservers(ctx, "example.org")
-	if !errors.Is(err, fault.ErrAuthenticationFailure) {
-		t.Fatalf("err = %v, want ErrAuthenticationFailure", err)
+
+	var refusal *fragglerock.Error
+	if !errors.Is(err, fragglerock.ErrUnauthorized) || !errors.As(err, &refusal) ||
+		refusal.Status != http.StatusForbidden || refusal.Vendor != "Gandi" {
+		t.Fatalf("err = %v, want Gandi's ErrUnauthorized with a 403", err)
 	}
 }
 
@@ -179,7 +181,7 @@ func TestDomainReadsTheRegistration(t *testing.T) {
 		t.Errorf("a field the answer lacks is not nil: %+v", bare)
 	}
 
-	if _, err = c.Domain(t.Context(), "absent.org"); !errors.Is(err, fault.ErrNotFound) {
+	if _, err = c.Domain(t.Context(), "absent.org"); !errors.Is(err, fragglerock.ErrNotFound) {
 		t.Errorf("absent domain: err = %v, want ErrNotFound", err)
 	}
 }

@@ -4,18 +4,19 @@
 package gandi
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"time"
 
-	"github.com/mycophonic/primordium/fault"
+	"go.farcloser.world/fragglerock/internal/call"
 )
+
+// vendor is Gandi's name, as an error says it.
+const vendor = "Gandi"
+
+// scheme is the scheme of the Authorization Gandi reads a token from.
+const scheme = "Bearer"
 
 // DefaultBaseURL is the production API, domain section.
 const DefaultBaseURL = "https://api.gandi.net/v5/domain/"
@@ -29,9 +30,7 @@ const maxResponseBytes = 1 << 20
 
 // Client talks to one Gandi account through a personal access token.
 type Client struct {
-	http  *http.Client
-	base  *url.URL
-	token string
+	api *call.API
 }
 
 // Key is a DNSSEC key as Gandi holds it.
@@ -80,22 +79,18 @@ type Dates struct {
 
 // New returns a client.
 func New(httpClient *http.Client, baseURL, token string) (*Client, error) {
-	base, err := url.Parse(baseURL)
+	api, err := call.New(vendor, httpClient, baseURL, scheme, token, maxResponseBytes)
 	if err != nil {
-		return nil, fmt.Errorf("%w: base URL %q: %w", fault.ErrInvalidArgument, baseURL, err)
+		return nil, err
 	}
 
-	if token == "" {
-		return nil, fmt.Errorf("%w: empty Gandi token", fault.ErrInvalidArgument)
-	}
-
-	return &Client{http: httpClient, base: base, token: token}, nil
+	return &Client{api: api}, nil
 }
 
 // Nameservers returns the domain's delegation.
 func (c *Client) Nameservers(ctx context.Context, domain string) ([]string, error) {
 	var ns []string
-	if err := c.do(ctx, http.MethodGet, "domains/"+domain+"/nameservers", nil, &ns); err != nil {
+	if err := c.api.Do(ctx, http.MethodGet, "domains/"+domain+"/nameservers", nil, &ns); err != nil {
 		return nil, err
 	}
 
@@ -105,7 +100,7 @@ func (c *Client) Nameservers(ctx context.Context, domain string) ([]string, erro
 // Domain returns the domain's registration.
 func (c *Client) Domain(ctx context.Context, domain string) (*Domain, error) {
 	var details Domain
-	if err := c.do(ctx, http.MethodGet, "domains/"+domain, nil, &details); err != nil {
+	if err := c.api.Do(ctx, http.MethodGet, "domains/"+domain, nil, &details); err != nil {
 		return nil, err
 	}
 
@@ -114,13 +109,13 @@ func (c *Client) Domain(ctx context.Context, domain string) (*Domain, error) {
 
 // SetNameservers replaces the domain's delegation.
 func (c *Client) SetNameservers(ctx context.Context, domain string, ns []string) error {
-	return c.do(ctx, http.MethodPut, "domains/"+domain+"/nameservers", map[string][]string{"nameservers": ns}, nil)
+	return c.api.Do(ctx, http.MethodPut, "domains/"+domain+"/nameservers", map[string][]string{"nameservers": ns}, nil)
 }
 
 // Keys returns the DNSSEC keys published for the domain.
 func (c *Client) Keys(ctx context.Context, domain string) ([]Key, error) {
 	var keys []Key
-	if err := c.do(ctx, http.MethodGet, "domains/"+domain+"/dnskeys", nil, &keys); err != nil {
+	if err := c.api.Do(ctx, http.MethodGet, "domains/"+domain+"/dnskeys", nil, &keys); err != nil {
 		return nil, err
 	}
 
@@ -129,78 +124,10 @@ func (c *Client) Keys(ctx context.Context, domain string) ([]Key, error) {
 
 // CreateKey publishes a key.
 func (c *Client) CreateKey(ctx context.Context, domain string, spec KeySpec) error {
-	return c.do(ctx, http.MethodPost, "domains/"+domain+"/dnskeys", spec, nil)
+	return c.api.Do(ctx, http.MethodPost, "domains/"+domain+"/dnskeys", spec, nil)
 }
 
 // DeleteKey withdraws a key.
 func (c *Client) DeleteKey(ctx context.Context, domain string, id int) error {
-	return c.do(ctx, http.MethodDelete, "domains/"+domain+"/dnskeys/"+strconv.Itoa(id), nil, nil)
-}
-
-func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
-	ref, err := url.Parse(path)
-	if err != nil {
-		return fmt.Errorf("%w: path %q: %w", fault.ErrInvalidArgument, path, err)
-	}
-
-	var payload io.Reader
-
-	if body != nil {
-		encoded, encodeErr := json.Marshal(body)
-		if encodeErr != nil {
-			return fmt.Errorf("%w: encoding request: %w", fault.ErrInvalidJSON, encodeErr)
-		}
-
-		payload = bytes.NewReader(encoded)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, method, c.base.ResolveReference(ref).String(), payload)
-	if err != nil {
-		return fmt.Errorf("%w: %w", fault.ErrNetworkCommunication, err)
-	}
-
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Accept", "application/json")
-
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("%w: %s %s: %w", fault.ErrNetworkCommunication, method, path, err)
-	}
-
-	defer func() { _ = resp.Body.Close() }()
-
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
-	if err != nil {
-		return fmt.Errorf("%w: reading response: %w", fault.ErrNetworkCommunication, err)
-	}
-
-	switch {
-	case resp.StatusCode == http.StatusNotFound:
-		return fmt.Errorf("%w: %s %s", fault.ErrNotFound, method, path)
-	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return fmt.Errorf("%w: %s %s: %s", fault.ErrAuthenticationFailure, method, path, resp.Status)
-	case resp.StatusCode < 200 || resp.StatusCode > 299:
-		return fmt.Errorf(
-			"%w: %s %s: %s: %s",
-			fault.ErrUnacceptableResponse,
-			method,
-			path,
-			resp.Status,
-			bytes.TrimSpace(data),
-		)
-	}
-
-	if out == nil {
-		return nil
-	}
-
-	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("%w: decoding %s %s: %w", fault.ErrInvalidJSON, method, path, err)
-	}
-
-	return nil
+	return c.api.Do(ctx, http.MethodDelete, "domains/"+domain+"/dnskeys/"+strconv.Itoa(id), nil, nil)
 }

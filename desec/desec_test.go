@@ -9,8 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mycophonic/primordium/fault"
-
+	"go.farcloser.world/fragglerock"
 	"go.farcloser.world/fragglerock/desec"
 )
 
@@ -18,8 +17,8 @@ func TestNewRejectsEmptyToken(t *testing.T) {
 	t.Parallel()
 
 	_, err := desec.New(http.DefaultClient, desec.DefaultBaseURL, "", "create")
-	if !errors.Is(err, fault.ErrInvalidArgument) {
-		t.Fatalf("err = %v, want ErrInvalidArgument", err)
+	if !errors.Is(err, fragglerock.ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalid", err)
 	}
 }
 
@@ -60,7 +59,7 @@ func TestGetDomain(t *testing.T) {
 	}
 
 	_, err = c.GetDomain(t.Context(), "absent.org")
-	if !desec.IsNotFound(err) {
+	if !errors.Is(err, fragglerock.ErrNotFound) {
 		t.Fatalf("err = %v, want not found", err)
 	}
 
@@ -70,8 +69,8 @@ func TestGetDomain(t *testing.T) {
 	}
 
 	_, err = bad.GetDomain(t.Context(), "example.org")
-	if !errors.Is(err, fault.ErrAuthenticationFailure) {
-		t.Fatalf("err = %v, want ErrAuthenticationFailure", err)
+	if !errors.Is(err, fragglerock.ErrUnauthorized) {
+		t.Fatalf("err = %v, want ErrUnauthorized", err)
 	}
 }
 
@@ -145,12 +144,19 @@ func TestErrorBodyIsReported(t *testing.T) {
 		"example.org",
 		[]desec.RRset{{Subname: "www", Type: "CNAME", TTL: 3600, Records: []string{"x"}}},
 	)
-	if !errors.Is(err, fault.ErrUnacceptableResponse) {
-		t.Fatalf("err = %v, want ErrUnacceptableResponse", err)
+
+	var refusal *fragglerock.Error
+	if !errors.As(err, &refusal) || refusal.Status != http.StatusBadRequest || refusal.Vendor != "deSEC" ||
+		refusal.Method != http.MethodPut || refusal.Path != "domains/example.org/rrsets/" {
+		t.Fatalf("err = %#v, want deSEC's refusal of the PUT with a 400", err)
 	}
 
-	if want := "trailing dot"; err == nil || !strings.Contains(err.Error(), want) {
+	if want := "trailing dot"; !strings.Contains(refusal.Message, want) || !strings.Contains(refusal.Error(), want) {
 		t.Fatalf("error %q should carry the API's message %q", err, want)
+	}
+
+	if errors.Is(err, fragglerock.ErrNotFound) || errors.Is(err, fragglerock.ErrUnauthorized) {
+		t.Fatalf("a 400 matches %v", err)
 	}
 }
 
@@ -206,7 +212,54 @@ func TestCreateDomainUsesTheCreationToken(t *testing.T) {
 	seen = ""
 
 	_, err = withoutCreate.CreateDomain(t.Context(), "example.org")
-	if !errors.Is(err, fault.ErrMissingRequirements) || seen != "" {
-		t.Fatalf("err = %v, seen = %q; want ErrMissingRequirements and no request", err, seen)
+	if !errors.Is(err, fragglerock.ErrInvalid) || seen != "" {
+		t.Fatalf("err = %v, seen = %q; want ErrInvalid and no request", err, seen)
+	}
+}
+
+// A refusal keeps the start of what the vendor said, and not a body of any
+// length.
+func TestARefusalKeepsTheStartOfItsBody(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, "the start"+strings.Repeat(" and more", 1<<16))
+	}))
+	defer srv.Close()
+
+	c, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "secret", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = c.GetDomain(t.Context(), "example.org")
+
+	var refusal *fragglerock.Error
+	if !errors.As(err, &refusal) || refusal.Status != http.StatusInternalServerError {
+		t.Fatalf("err = %v, want a refusal with a 500", err)
+	}
+
+	if !strings.HasPrefix(refusal.Message, "the start and more") || len(refusal.Message) > 4<<10 {
+		t.Fatalf("the message is %d bytes long and starts %.20q", len(refusal.Message), refusal.Message)
+	}
+}
+
+// An answer that is a success and no JSON is not taken for one.
+func TestASuccessThatIsNotTheAPIs(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "<html>a portal</html>")
+	}))
+	defer srv.Close()
+
+	c, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "secret", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err = c.GetDomain(t.Context(), "example.org"); !errors.Is(err, fragglerock.ErrUnexpected) {
+		t.Fatalf("err = %v, want ErrUnexpected", err)
 	}
 }

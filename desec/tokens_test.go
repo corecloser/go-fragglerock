@@ -1,20 +1,49 @@
 package desec_test
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
-	"time"
-
-	"github.com/mycophonic/primordium/network/transporter"
 
 	"go.farcloser.world/fragglerock/desec"
 )
 
-// A token is created by one request, on a client that retries every other:
-// deSEC made the token before its answer was lost, and a second request
-// would make a second one. The same client does send a read again.
+// again is a transport that sends a request again, three times at most,
+// whenever its attempt failed or was answered with a 502, whatever the
+// request is: every one whose body it can read again, which is what
+// net/http has a transport ask.
+type again struct{ base http.RoundTripper }
+
+func (a again) RoundTrip(req *http.Request) (*http.Response, error) {
+	for attempt := 0; ; attempt++ {
+		resp, err := a.base.RoundTrip(req)
+
+		failed := err != nil || resp == nil || resp.StatusCode == http.StatusBadGateway
+		if !failed || attempt == 3 || (req.Body != nil && req.GetBody == nil) {
+			return resp, err
+		}
+
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+
+		if req.GetBody != nil {
+			body, bodyErr := req.GetBody()
+			if bodyErr != nil {
+				return nil, errors.Join(err, bodyErr)
+			}
+
+			req = req.Clone(req.Context())
+			req.Body = body
+		}
+	}
+}
+
+// A token is created by one request, on a client that sends every request
+// again: deSEC made the token before its answer was lost, and a second
+// request would make a second one. The same client does send a read again.
 func TestATokenIsCreatedByOneRequest(t *testing.T) {
 	t.Parallel()
 
@@ -46,8 +75,8 @@ func TestATokenIsCreatedByOneRequest(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		client := transporter.NewClient(transporter.Options{MaxRetries: 3, InitialBackoff: time.Millisecond})
-		t.Cleanup(client.CloseIdleConnections)
+		client := srv.Client()
+		client.Transport = again{base: client.Transport}
 
 		admin, err := desec.NewAdmin(client, srv.URL+"/api/v1/", "admin")
 		if err != nil {
