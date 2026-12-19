@@ -27,4 +27,7 @@ writer, err := desec.NewWriter(httpClient, desec.DefaultBaseURL, writeToken)
 ```
 
 A vendor's refusal is a `*fragglerock.Error`, with the status and what the vendor said;
-`errors.Is` tells one that is `fragglerock.ErrNotFound` or `fragglerock.ErrUnauthorized`.
+`errors.Is` tells one that is `fragglerock.ErrNotFound`, `fragglerock.ErrUnauthorized` or
+`fragglerock.ErrRateLimited`, and a refusal carries the wait the vendor asks for with
+`Retry-After`. Nothing here waits or asks again: that is the caller's, or its
+`*http.Client`'s.

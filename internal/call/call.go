@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"go.farcloser.world/xhttp"
+	"go.farcloser.world/xhttp/retry"
 
 	"go.farcloser.world/fragglerock"
 )
@@ -208,12 +209,15 @@ func (a *API) send(
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		wait, _ := retry.After(resp.Header)
+
 		return nil, &fragglerock.Error{
-			Vendor:  a.vendor.Name,
-			Method:  method,
-			Path:    path,
-			Status:  resp.StatusCode,
-			Message: string(bytes.TrimSpace(data[:min(len(data), messageLimit)])),
+			Vendor:     a.vendor.Name,
+			Method:     method,
+			Path:       path,
+			Status:     resp.StatusCode,
+			Message:    string(bytes.TrimSpace(data[:min(len(data), messageLimit)])),
+			RetryAfter: wait,
 		}
 	}
 

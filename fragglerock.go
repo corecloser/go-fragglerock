@@ -10,6 +10,14 @@
 //		// There is no such zone, or the token may not see it.
 //	}
 //
+// A vendor that takes no more requests for now is [ErrRateLimited], and
+// the *Error says for how long when the vendor does:
+//
+//	var refusal *fragglerock.Error
+//	if errors.As(err, &refusal) && errors.Is(err, fragglerock.ErrRateLimited) {
+//		// Ask again in refusal.RetryAfter, or give up.
+//	}
+//
 // An error that is none of this package's is the one the caller's own
 // *http.Client gave, unchanged in the chain: the request did not get its
 // answer.
@@ -19,6 +27,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 var (
@@ -33,6 +42,11 @@ var (
 	// the vendor does not take the token, or the token may not do this.
 	// [Error.Status] says which.
 	ErrUnauthorized = errors.New("unauthorized")
+	// ErrRateLimited is matched by an [Error] whose status is 429: the
+	// vendor takes no more requests for now. [Error.RetryAfter] is for how
+	// long, when the vendor says. Whether to wait and ask again is the
+	// caller's to decide: nothing here does.
+	ErrRateLimited = errors.New("rate limited")
 	// ErrUnexpected is the error of a vendor that answered with a success,
 	// and not with what its API documents for one.
 	ErrUnexpected = errors.New("not the answer the API documents")
@@ -52,12 +66,21 @@ type Error struct {
 	// Message is what the vendor said: the start of the answer's body, as
 	// it came.
 	Message string
+	// RetryAfter is how long the vendor asks to be left before it is asked
+	// again, with the answer's Retry-After, counted from when the answer
+	// was read; zero when it does not say. A 429 says it at the vendors
+	// that say it at all, and any refusal may.
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string {
 	text := e.Vendor + ": " + e.Method + " " + e.Path + ": " + strconv.Itoa(e.Status)
 	if status := http.StatusText(e.Status); status != "" {
 		text += " " + status
+	}
+
+	if e.RetryAfter > 0 {
+		text += ", to be asked again in " + e.RetryAfter.String()
 	}
 
 	if e.Message != "" {
@@ -68,13 +91,16 @@ func (e *Error) Error() string {
 }
 
 // Is reports whether the refusal is the one target names: [ErrNotFound]
-// for a 404, [ErrUnauthorized] for a 401 and a 403.
+// for a 404, [ErrUnauthorized] for a 401 and a 403, [ErrRateLimited] for a
+// 429.
 func (e *Error) Is(target error) bool {
 	switch e.Status {
 	case http.StatusNotFound:
 		return target == ErrNotFound
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return target == ErrUnauthorized
+	case http.StatusTooManyRequests:
+		return target == ErrRateLimited
 	default:
 		return false
 	}
