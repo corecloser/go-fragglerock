@@ -4,9 +4,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync/atomic"
 	"testing"
 
+	"go.farcloser.world/fragglerock"
 	"go.farcloser.world/fragglerock/desec"
 )
 
@@ -96,6 +98,83 @@ func TestATokenIsCreatedByOneRequest(t *testing.T) {
 				readErr,
 				reads.Load(),
 			)
+		}
+	}
+}
+
+// Whether the account holds a zone is asked with the token that manages
+// tokens, of the zone and of nothing more: a zone deSEC does not find is
+// not held, and any other refusal is that refusal.
+func TestWhetherTheAccountHoldsAZone(t *testing.T) {
+	t.Parallel()
+
+	var asked atomic.Value
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(r.Method + " " + r.URL.Path + " as " + r.Header.Get("Authorization"))
+
+		switch r.URL.Path {
+		case "/api/v1/domains/example.org/":
+			_, _ = w.Write([]byte(`{"name":"example.org","keys":[]}`))
+		case "/api/v1/domains/absent.org/":
+			http.Error(w, `{"detail":"Not found."}`, http.StatusNotFound)
+		case "/api/v1/domains/portal.org/":
+			_, _ = w.Write([]byte(`<html>a portal</html>`))
+		case "/api/v1/domains/empty.org/":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.Error(w, "down", http.StatusServiceUnavailable)
+		}
+	}))
+	defer srv.Close()
+
+	admin, err := desec.NewAdmin(srv.Client(), srv.URL+"/api/v1/", "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if held, hasErr := admin.HasDomain(t.Context(), "example.org"); hasErr != nil || !held {
+		t.Errorf("a zone held: %t, %v", held, hasErr)
+	}
+
+	if got, want := asked.Load(), "GET /api/v1/domains/example.org/ as Token root"; got != want {
+		t.Errorf("asked %q, want %q", got, want)
+	}
+
+	if held, hasErr := admin.HasDomain(t.Context(), "absent.org"); hasErr != nil || held {
+		t.Errorf("a zone not held: %t, %v", held, hasErr)
+	}
+
+	// A success that is not the zone is not a zone held.
+	for _, name := range []string{"portal.org", "empty.org"} {
+		if held, hasErr := admin.HasDomain(t.Context(), name); held || !errors.Is(hasErr, fragglerock.ErrUnexpected) {
+			t.Errorf("%s: %t, %v; want false and ErrUnexpected", name, held, hasErr)
+		}
+	}
+
+	var refusal *fragglerock.Error
+	if held, hasErr := admin.HasDomain(t.Context(), "broken.org"); held || !errors.As(hasErr, &refusal) ||
+		refusal.Status != http.StatusServiceUnavailable {
+		t.Errorf("a zone deSEC cannot say of: %t, %v", held, hasErr)
+	}
+}
+
+// None of the three is another by a conversion: one made with a token
+// that only looks does not become what writes, with that token.
+func TestNoneConvertsToAnother(t *testing.T) {
+	t.Parallel()
+
+	three := []reflect.Type{
+		reflect.TypeFor[desec.Reader](),
+		reflect.TypeFor[desec.Writer](),
+		reflect.TypeFor[desec.Admin](),
+	}
+
+	for _, from := range three {
+		for _, into := range three {
+			if from != into && from.ConvertibleTo(into) {
+				t.Errorf("a %v converts to a %v", from, into)
+			}
 		}
 	}
 }

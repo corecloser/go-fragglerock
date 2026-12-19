@@ -109,7 +109,7 @@ func TestAListIsReadPageAfterPage(t *testing.T) {
 		"record sets": func(t *testing.T, srv *httptest.Server) ([]string, error) {
 			t.Helper()
 
-			client, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "secret", "")
+			client, err := desec.NewReader(srv.Client(), srv.URL+"/api/v1/", "secret")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -262,7 +262,7 @@ func TestAListWhoseNextPageIsNotANewOne(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			client, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "secret", "")
+			client, err := desec.NewReader(srv.Client(), srv.URL+"/api/v1/", "secret")
 			if err != nil {
 				t.Fatal(err)
 			}

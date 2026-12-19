@@ -6,18 +6,55 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 
 	"go.farcloser.world/fragglerock"
 	"go.farcloser.world/fragglerock/gandi"
 )
 
-func TestNewRejectsEmptyToken(t *testing.T) {
+// Neither is made with what cannot work, or would send the token in
+// cleartext, and neither is the other by a conversion.
+func TestWhatEachIsMadeOf(t *testing.T) {
 	t.Parallel()
 
-	_, err := gandi.New(http.DefaultClient, gandi.DefaultBaseURL, "")
-	if !errors.Is(err, fragglerock.ErrInvalid) {
-		t.Fatalf("err = %v, want ErrInvalid", err)
+	for made, connect := range map[string]func(httpClient *http.Client, baseURL, token string) error{
+		"a reader": func(httpClient *http.Client, baseURL, token string) error {
+			_, err := gandi.NewReader(httpClient, baseURL, token)
+
+			return err
+		},
+		"a writer": func(httpClient *http.Client, baseURL, token string) error {
+			_, err := gandi.NewWriter(httpClient, baseURL, token)
+
+			return err
+		},
+	} {
+		for name, err := range map[string]error{
+			"no token":  connect(http.DefaultClient, gandi.DefaultBaseURL, ""),
+			"no client": connect(nil, gandi.DefaultBaseURL, "pat"),
+			"cleartext": connect(http.DefaultClient, "http://api.gandi.example/v5/domain/", "pat"),
+			"a user":    connect(http.DefaultClient, "https://someone:hunter2@api.gandi.example/v5/domain/", "pat"),
+			"a key":     connect(http.DefaultClient, "https://api.gandi.example/v5/domain/?key=hunter2", "pat"),
+			"two lines": connect(http.DefaultClient, gandi.DefaultBaseURL, "p\nat"),
+			"not a URL": connect(http.DefaultClient, "://", "pat"),
+			"no scheme": connect(http.DefaultClient, "api.gandi.example/v5/domain/", "pat"),
+		} {
+			if !errors.Is(err, fragglerock.ErrInvalid) || strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("%s, %s: err = %v, want ErrInvalid with nothing of a password or a key", made, name, err)
+			}
+		}
+
+		mine := &http.Client{}
+		if err := connect(mine, gandi.DefaultBaseURL, "pat"); err != nil || mine.Transport != nil {
+			t.Errorf("%s: err = %v, and the caller's transport is now %v", made, err, mine.Transport)
+		}
+	}
+
+	reader, writer := reflect.TypeFor[gandi.Reader](), reflect.TypeFor[gandi.Writer]()
+	if reader.ConvertibleTo(writer) || writer.ConvertibleTo(reader) {
+		t.Error("a Reader and a Writer convert to one another")
 	}
 }
 
@@ -68,7 +105,12 @@ func TestNameserversAndKeys(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, err := gandi.New(srv.Client(), srv.URL+"/v5/domain/", "pat")
+	c, err := gandi.NewReader(srv.Client(), srv.URL+"/v5/domain/", "pat")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writer, err := gandi.NewWriter(srv.Client(), srv.URL+"/v5/domain/", "pat")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +122,7 @@ func TestNameserversAndKeys(t *testing.T) {
 		t.Fatalf("Nameservers: %v %v", ns, err)
 	}
 
-	if setErr := c.SetNameservers(ctx, "example.org", []string{"ns1.desec.io", "ns2.desec.org"}); setErr != nil {
+	if setErr := writer.SetNameservers(ctx, "example.org", []string{"ns1.desec.io", "ns2.desec.org"}); setErr != nil {
 		t.Fatalf("SetNameservers: %v", setErr)
 	}
 
@@ -98,11 +140,11 @@ func TestNameserversAndKeys(t *testing.T) {
 		t.Fatalf("key %+v should match %+v", keys[0], spec)
 	}
 
-	if createErr := c.CreateKey(ctx, "example.org", spec); createErr != nil || postKey != spec {
+	if createErr := writer.CreateKey(ctx, "example.org", spec); createErr != nil || postKey != spec {
 		t.Fatalf("CreateKey: err=%v body=%+v", createErr, postKey)
 	}
 
-	if deleteErr := c.DeleteKey(ctx, "example.org", 7); deleteErr != nil || deleted == "" {
+	if deleteErr := writer.DeleteKey(ctx, "example.org", 7); deleteErr != nil || deleted == "" {
 		t.Fatalf("DeleteKey: err=%v deleted=%q", deleteErr, deleted)
 	}
 
@@ -111,7 +153,7 @@ func TestNameserversAndKeys(t *testing.T) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
 
-	bad, err := gandi.New(srv.Client(), srv.URL+"/v5/domain/", "wrong")
+	bad, err := gandi.NewReader(srv.Client(), srv.URL+"/v5/domain/", "wrong")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +190,7 @@ func TestDomainReadsTheRegistration(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, err := gandi.New(srv.Client(), srv.URL+"/v5/domain/", "pat")
+	c, err := gandi.NewReader(srv.Client(), srv.URL+"/v5/domain/", "pat")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +242,12 @@ func TestANameIsOneStepOfThePath(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, err := gandi.New(srv.Client(), srv.URL+"/v5/domain", "pat")
+	c, err := gandi.NewReader(srv.Client(), srv.URL+"/v5/domain", "pat")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writer, err := gandi.NewWriter(srv.Client(), srv.URL+"/v5/domain", "pat")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +264,7 @@ func TestANameIsOneStepOfThePath(t *testing.T) {
 			t.Fatalf("%q: err = %v, after %d requests; want ErrInvalid and none", name, err, len(requests))
 		}
 
-		if err = c.DeleteKey(t.Context(), name, 7); !errors.Is(err, fragglerock.ErrInvalid) || len(requests) != 0 {
+		if err = writer.DeleteKey(t.Context(), name, 7); !errors.Is(err, fragglerock.ErrInvalid) || len(requests) != 0 {
 			t.Fatalf("%q: err = %v, after %d requests; want ErrInvalid and none", name, err, len(requests))
 		}
 	}

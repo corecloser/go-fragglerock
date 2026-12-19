@@ -6,21 +6,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"go.farcloser.world/fragglerock"
 	"go.farcloser.world/fragglerock/desec"
 )
-
-func TestNewRejectsEmptyToken(t *testing.T) {
-	t.Parallel()
-
-	_, err := desec.New(http.DefaultClient, desec.DefaultBaseURL, "", "create")
-	if !errors.Is(err, fragglerock.ErrInvalid) {
-		t.Fatalf("err = %v, want ErrInvalid", err)
-	}
-}
 
 func TestGetDomain(t *testing.T) {
 	t.Parallel()
@@ -44,7 +37,7 @@ func TestGetDomain(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "secret", "create")
+	c, err := desec.NewReader(srv.Client(), srv.URL+"/api/v1/", "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +56,7 @@ func TestGetDomain(t *testing.T) {
 		t.Fatalf("err = %v, want not found", err)
 	}
 
-	bad, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "wrong", "create")
+	bad, err := desec.NewReader(srv.Client(), srv.URL+"/api/v1/", "wrong")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +92,7 @@ func TestPutRRsetsIsOneBulkRequest(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "secret", "create")
+	c, err := desec.NewWriter(srv.Client(), srv.URL+"/api/v1/", "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +127,7 @@ func TestErrorBodyIsReported(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "secret", "create")
+	c, err := desec.NewWriter(srv.Client(), srv.URL+"/api/v1/", "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,60 +153,90 @@ func TestErrorBodyIsReported(t *testing.T) {
 	}
 }
 
-func TestCreateDomainUsesTheCreationToken(t *testing.T) {
+// What reads, what writes records and what creates a zone are each made
+// with a token, and each asks with its own: the one that reads is not
+// sent with a write, nor the one that writes every day with a creation.
+func TestEachAsksWithItsOwnToken(t *testing.T) {
 	t.Parallel()
 
-	var seen string
+	var (
+		lock sync.Mutex
+		seen []string
+	)
 
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen = r.Header.Get("Authorization")
+		lock.Lock()
 
-		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/domains/" {
-			http.Error(w, r.Method+" "+r.URL.Path, http.StatusNotFound)
+		seen = append(seen, r.Method+" "+r.URL.Path+" as "+r.Header.Get("Authorization"))
+		lock.Unlock()
 
-			return
+		switch {
+		case r.Method == http.MethodPost && r.Header.Get("Authorization") != "Token creates":
+			http.Error(w, `{"detail":"You do not have permission to perform this action."}`, http.StatusForbidden)
+		case r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+
+			fallthrough
+		case r.Method == http.MethodGet:
+			_, _ = io.WriteString(
+				w,
+				`{"name":"example.org","keys":[{"dnskey":"257 3 13 K","ds":[],"flags":257,"keytype":"csk","managed":true}]}`,
+			)
+		default:
+			_, _ = io.WriteString(w, `[]`)
 		}
-
-		w.WriteHeader(http.StatusCreated)
-		_, _ = io.WriteString(
-			w,
-			`{"name":"example.org","keys":[{"dnskey":"257 3 13 K","ds":[],"flags":257,"keytype":"csk","managed":true}]}`,
-		)
 	}))
 	defer srv.Close()
 
-	withCreate, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "routine", "creator")
+	base := srv.URL + "/api/v1/"
+
+	reader, err := desec.NewReader(srv.Client(), base, "looks")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if !withCreate.CanCreateDomains() {
-		t.Fatal("CanCreateDomains should be true with a creation token")
-	}
-
-	d, err := withCreate.CreateDomain(t.Context(), "example.org")
-	if err != nil || d.Name != "example.org" || len(d.Keys) != 1 {
-		t.Fatalf("CreateDomain: %+v %v", d, err)
-	}
-
-	if seen != "Token creator" {
-		t.Fatalf("creation used %q, want the creation token", seen)
-	}
-
-	withoutCreate, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "routine", "")
+	writer, err := desec.NewWriter(srv.Client(), base, "writes")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if withoutCreate.CanCreateDomains() {
-		t.Fatal("CanCreateDomains should be false without a creation token")
+	creator, err := desec.NewWriter(srv.Client(), base, "creates")
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	seen = ""
+	if _, err = reader.GetDomain(t.Context(), "example.org"); err != nil {
+		t.Fatal(err)
+	}
 
-	_, err = withoutCreate.CreateDomain(t.Context(), "example.org")
-	if !errors.Is(err, fragglerock.ErrInvalid) || seen != "" {
-		t.Fatalf("err = %v, seen = %q; want ErrInvalid and no request", err, seen)
+	err = writer.PutRRsets(
+		t.Context(), "example.org", []desec.RRset{{Type: "A", TTL: 3600, Records: []string{"192.0.2.1"}}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	domain, err := creator.CreateDomain(t.Context(), "example.org")
+	if err != nil || domain.Name != "example.org" || len(domain.Keys) != 1 {
+		t.Fatalf("CreateDomain: %+v, %v", domain, err)
+	}
+
+	// A token with no right to create is told so by deSEC, and by nothing
+	// before it.
+	if _, err = writer.CreateDomain(t.Context(), "example.org"); !errors.Is(err, fragglerock.ErrUnauthorized) {
+		t.Fatalf("err = %v, want ErrUnauthorized", err)
+	}
+
+	lock.Lock()
+	defer lock.Unlock()
+
+	if got, want := seen, []string{
+		"GET /api/v1/domains/example.org/ as Token looks",
+		"PUT /api/v1/domains/example.org/rrsets/ as Token writes",
+		"POST /api/v1/domains/ as Token creates",
+		"POST /api/v1/domains/ as Token writes",
+	}; !slices.Equal(got, want) {
+		t.Errorf("asked %q, want %q", got, want)
 	}
 }
 
@@ -228,7 +251,7 @@ func TestARefusalKeepsTheStartOfItsBody(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "secret", "")
+	c, err := desec.NewReader(srv.Client(), srv.URL+"/api/v1/", "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +277,7 @@ func TestASuccessThatIsNotTheAPIs(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "secret", "")
+	c, err := desec.NewReader(srv.Client(), srv.URL+"/api/v1/", "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +312,7 @@ func TestARedirectElsewhereCarriesNoToken(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "secret", "")
+	c, err := desec.NewReader(srv.Client(), srv.URL+"/api/v1/", "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,42 +326,68 @@ func TestARedirectElsewhereCarriesNoToken(t *testing.T) {
 	}
 }
 
-// A token is not given to a client that would send it in cleartext, and
-// the caller's HTTP client is its own still, whatever was made of it.
-func TestWhatAClientIsMadeOf(t *testing.T) {
+// A token is not given to what would send it in cleartext, and the
+// caller's HTTP client is its own still, whatever was made of it. It is so
+// of each of the three.
+func TestWhatEachIsMadeOf(t *testing.T) {
 	t.Parallel()
 
-	for name, base := range map[string]string{
-		"cleartext":           "http://desec.example/api/v1/",
-		"no scheme":           "desec.example/api/v1/",
-		"no host":             "https:///api/v1/",
-		"no URL":              "://",
-		"a query":             "https://desec.example/api/v1/?page=2",
-		"a part":              "https://desec.example/api/v1/#tokens",
-		"a user":              "https://someone:hunter2@desec.example/api/v1/",
-		"a key":               "https://desec.example/api/v1/?key=hunter2",
-		"a user in cleartext": "http://someone:hunter2@desec.example/api/v1/",
-		"a user and no URL":   "https://someone:hunter2@desec.example:port/api/v1/",
+	for made, connect := range map[string]func(httpClient *http.Client, baseURL, token string) error{
+		"a reader": func(httpClient *http.Client, baseURL, token string) error {
+			_, err := desec.NewReader(httpClient, baseURL, token)
+
+			return err
+		},
+		"a writer": func(httpClient *http.Client, baseURL, token string) error {
+			_, err := desec.NewWriter(httpClient, baseURL, token)
+
+			return err
+		},
+		"an admin": func(httpClient *http.Client, baseURL, token string) error {
+			_, err := desec.NewAdmin(httpClient, baseURL, token)
+
+			return err
+		},
 	} {
-		_, err := desec.New(http.DefaultClient, base, "secret", "")
-		if !errors.Is(err, fragglerock.ErrInvalid) || strings.Contains(err.Error(), "hunter2") {
-			t.Errorf("%s: err = %v, want ErrInvalid, and nothing of the URL that is not its host and path", name, err)
+		for name, base := range map[string]string{
+			"cleartext":           "http://desec.example/api/v1/",
+			"no scheme":           "desec.example/api/v1/",
+			"no host":             "https:///api/v1/",
+			"no URL":              "://",
+			"a query":             "https://desec.example/api/v1/?page=2",
+			"a part":              "https://desec.example/api/v1/#tokens",
+			"a user":              "https://someone:hunter2@desec.example/api/v1/",
+			"a key":               "https://desec.example/api/v1/?key=hunter2",
+			"a user in cleartext": "http://someone:hunter2@desec.example/api/v1/",
+			"a user and no URL":   "https://someone:hunter2@desec.example:port/api/v1/",
+		} {
+			err := connect(http.DefaultClient, base, "secret")
+			if !errors.Is(err, fragglerock.ErrInvalid) || strings.Contains(err.Error(), "hunter2") {
+				t.Errorf(
+					"%s, %s: err = %v, want ErrInvalid, and nothing of the URL that is not its host and path",
+					made, name, err,
+				)
+			}
 		}
-	}
 
-	if _, err := desec.New(nil, desec.DefaultBaseURL, "secret", ""); !errors.Is(err, fragglerock.ErrInvalid) {
-		t.Errorf("no client: err = %v, want ErrInvalid", err)
-	}
+		if err := connect(nil, desec.DefaultBaseURL, "secret"); !errors.Is(err, fragglerock.ErrInvalid) {
+			t.Errorf("%s, no client: err = %v, want ErrInvalid", made, err)
+		}
 
-	if _, err := desec.New(http.DefaultClient, desec.DefaultBaseURL, "sec\nret", ""); !errors.Is(
-		err, fragglerock.ErrInvalid,
-	) || strings.Contains(err.Error(), "ret") {
-		t.Errorf("a token of two lines: err = %v, want ErrInvalid without the token", err)
-	}
+		if err := connect(http.DefaultClient, desec.DefaultBaseURL, ""); !errors.Is(err, fragglerock.ErrInvalid) {
+			t.Errorf("%s, no token: err = %v, want ErrInvalid", made, err)
+		}
 
-	mine := &http.Client{}
-	if _, err := desec.New(mine, desec.DefaultBaseURL, "secret", ""); err != nil || mine.Transport != nil {
-		t.Errorf("err = %v, and the caller's transport is now %v", err, mine.Transport)
+		if err := connect(http.DefaultClient, desec.DefaultBaseURL, "sec\nret"); !errors.Is(
+			err, fragglerock.ErrInvalid,
+		) || strings.Contains(err.Error(), "ret") {
+			t.Errorf("%s, a token of two lines: err = %v, want ErrInvalid without the token", made, err)
+		}
+
+		mine := &http.Client{}
+		if err := connect(mine, desec.DefaultBaseURL, "secret"); err != nil || mine.Transport != nil {
+			t.Errorf("%s: err = %v, and the caller's transport is now %v", made, err, mine.Transport)
+		}
 	}
 }
 
@@ -378,7 +427,12 @@ func TestANameIsOneStepOfThePath(t *testing.T) {
 
 	srv, seen := asked(t)
 
-	c, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "secret", "")
+	c, err := desec.NewReader(srv.Client(), srv.URL+"/api/v1/", "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writer, err := desec.NewWriter(srv.Client(), srv.URL+"/api/v1/", "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +457,7 @@ func TestANameIsOneStepOfThePath(t *testing.T) {
 			t.Errorf("%q: err = %v, asked %q; want ErrInvalid and no request", name, err, got)
 		}
 
-		err = c.PutRRsets(t.Context(), name, []desec.RRset{{Type: "A", TTL: 3600, Records: []string{"192.0.2.1"}}})
+		err = writer.PutRRsets(t.Context(), name, []desec.RRset{{Type: "A", TTL: 3600, Records: []string{"192.0.2.1"}}})
 		if got := seen(); !errors.Is(err, fragglerock.ErrInvalid) || len(got) != 0 {
 			t.Errorf("%q: err = %v, asked %q; want ErrInvalid and no request", name, err, got)
 		}
@@ -435,7 +489,7 @@ func TestABaseURLWithNoSlashAtItsEnd(t *testing.T) {
 	srv, seen := asked(t)
 
 	for _, base := range []string{srv.URL + "/api/v1/", srv.URL + "/api/v1"} {
-		c, err := desec.New(srv.Client(), base, "secret", "")
+		c, err := desec.NewReader(srv.Client(), base, "secret")
 		if err != nil {
 			t.Fatal(err)
 		}

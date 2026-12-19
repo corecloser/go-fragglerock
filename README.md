@@ -16,3 +16,15 @@ nothing else. The caller supplies the token and the `*http.Client`, which carrie
 retries and the rate limiting; a package reads no environment, file or keychain. None
 holds a desired state, a diff or a plan: what to make of the vendor's answers is the
 caller's.
+
+What reads and what writes are apart in each package, each made with a token of its
+own: a `Reader` has no method that changes anything at the vendor, so that what only
+looks is given a token that can only look.
+
+```go
+reader, err := desec.NewReader(httpClient, desec.DefaultBaseURL, readToken)
+writer, err := desec.NewWriter(httpClient, desec.DefaultBaseURL, writeToken)
+```
+
+A vendor's refusal is a `*fragglerock.Error`, with the status and what the vendor said;
+`errors.Is` tells one that is `fragglerock.ErrNotFound` or `fragglerock.ErrUnauthorized`.

@@ -1,6 +1,16 @@
-// Package gandi is a slice of Gandi's domain API: a
-// domain's nameserver delegation, the DNSSEC keys published for it, and
-// the state of its registration.
+// Package gandi is a slice of Gandi's domain API: a domain's nameserver
+// delegation, the DNSSEC keys published for it, and the state of its
+// registration.
+//
+// What reads and what writes are apart, each made with a personal access
+// token of its own: a [Reader] has no method that changes anything at
+// Gandi, so that what only looks is given a token that can only look; a
+// [Writer] has none that reads. Neither converts to the other.
+//
+// The base URL of each is https. A token goes to that URL's host and to no
+// other, a host a redirect leads to included, and never in cleartext. The
+// HTTP client supplies the retries and the rate limiting, and is left as it
+// is.
 package gandi
 
 import (
@@ -33,9 +43,17 @@ func keysPath(domain string, id ...string) []string {
 	return append(domainPath(domain, "dnskeys"), id...)
 }
 
-// Client talks to one Gandi account through a personal access token.
-type Client struct {
-	api *call.API
+// Reader reads the domains of one Gandi account.
+type Reader struct {
+	// The field has a name of its own in each of the two types: with one
+	// name, a caller's conversion would make a Writer of a Reader, token
+	// and all.
+	reads *call.API
+}
+
+// Writer changes the domains of one Gandi account.
+type Writer struct {
+	writes *call.API
 }
 
 // Key is a DNSSEC key as Gandi holds it.
@@ -82,24 +100,37 @@ type Dates struct {
 	RegistryEndsAt *time.Time `json:"registry_ends_at"` //nolint:tagliatelle // the API spells it registry_ends_at
 }
 
-// New returns a client. The base URL is https. The token goes to its host
-// and to no other, a host a redirect leads to included, and never in
-// cleartext. The HTTP client is left as it is.
-func New(httpClient *http.Client, baseURL, token string) (*Client, error) {
-	api, err := call.New(
+// connect returns Gandi's API under a token.
+func connect(httpClient *http.Client, baseURL, token string) (*call.API, error) {
+	return call.New(
 		call.Vendor{Name: "Gandi", Scheme: "Bearer", Limit: maxResponseBytes}, httpClient, baseURL, token,
 	)
+}
+
+// NewReader returns what reads the account's domains with the token.
+func NewReader(httpClient *http.Client, baseURL, token string) (*Reader, error) {
+	api, err := connect(httpClient, baseURL, token)
 	if err != nil {
 		return nil, err
 	}
 
-	return &Client{api: api}, nil
+	return &Reader{reads: api}, nil
+}
+
+// NewWriter returns what changes the account's domains with the token.
+func NewWriter(httpClient *http.Client, baseURL, token string) (*Writer, error) {
+	api, err := connect(httpClient, baseURL, token)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Writer{writes: api}, nil
 }
 
 // Nameservers returns the domain's delegation.
-func (c *Client) Nameservers(ctx context.Context, domain string) ([]string, error) {
+func (r *Reader) Nameservers(ctx context.Context, domain string) ([]string, error) {
 	var ns []string
-	if err := c.api.Do(ctx, http.MethodGet, domainPath(domain, "nameservers"), nil, &ns); err != nil {
+	if err := r.reads.Do(ctx, http.MethodGet, domainPath(domain, "nameservers"), nil, &ns); err != nil {
 		return nil, err
 	}
 
@@ -107,9 +138,9 @@ func (c *Client) Nameservers(ctx context.Context, domain string) ([]string, erro
 }
 
 // Domain returns the domain's registration.
-func (c *Client) Domain(ctx context.Context, domain string) (*Domain, error) {
+func (r *Reader) Domain(ctx context.Context, domain string) (*Domain, error) {
 	var details Domain
-	if err := c.api.Do(ctx, http.MethodGet, domainPath(domain), nil, &details); err != nil {
+	if err := r.reads.Do(ctx, http.MethodGet, domainPath(domain), nil, &details); err != nil {
 		return nil, err
 	}
 
@@ -122,16 +153,16 @@ type delegation struct {
 }
 
 // SetNameservers replaces the domain's delegation.
-func (c *Client) SetNameservers(ctx context.Context, domain string, ns []string) error {
-	return c.api.Do(
+func (w *Writer) SetNameservers(ctx context.Context, domain string, ns []string) error {
+	return w.writes.Do(
 		ctx, http.MethodPut, domainPath(domain, "nameservers"), delegation{Nameservers: ns}, nil,
 	)
 }
 
 // Keys returns the DNSSEC keys published for the domain.
-func (c *Client) Keys(ctx context.Context, domain string) ([]Key, error) {
+func (r *Reader) Keys(ctx context.Context, domain string) ([]Key, error) {
 	var keys []Key
-	if err := c.api.Do(ctx, http.MethodGet, keysPath(domain), nil, &keys); err != nil {
+	if err := r.reads.Do(ctx, http.MethodGet, keysPath(domain), nil, &keys); err != nil {
 		return nil, err
 	}
 
@@ -139,11 +170,11 @@ func (c *Client) Keys(ctx context.Context, domain string) ([]Key, error) {
 }
 
 // CreateKey publishes a key.
-func (c *Client) CreateKey(ctx context.Context, domain string, spec KeySpec) error {
-	return c.api.Do(ctx, http.MethodPost, keysPath(domain), spec, nil)
+func (w *Writer) CreateKey(ctx context.Context, domain string, spec KeySpec) error {
+	return w.writes.Do(ctx, http.MethodPost, keysPath(domain), spec, nil)
 }
 
 // DeleteKey withdraws a key.
-func (c *Client) DeleteKey(ctx context.Context, domain string, id int) error {
-	return c.api.Do(ctx, http.MethodDelete, keysPath(domain, strconv.Itoa(id)), nil, nil)
+func (w *Writer) DeleteKey(ctx context.Context, domain string, id int) error {
+	return w.writes.Do(ctx, http.MethodDelete, keysPath(domain, strconv.Itoa(id)), nil, nil)
 }

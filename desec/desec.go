@@ -1,6 +1,17 @@
-// Package desec is a slice of deSEC's API: a domain, its
-// DNSSEC keys, bulk replacement of record sets, and, for the one who holds
-// a token that may, the account's tokens and their policies (tokens.go).
+// Package desec is a slice of deSEC's API: a domain, its DNSSEC keys, a
+// zone's record sets and their replacement in bulk, and the account's
+// tokens and their policies.
+//
+// What reads and what writes are apart, each made with a token of its own:
+// a [Reader] has no method that changes anything at deSEC, so that what
+// only looks is given a token that can only look; a [Writer] has none that
+// reads. An [Admin] manages the account's tokens, which takes a token no
+// other call needs. None of the three converts to another.
+//
+// The base URL of each is https. A token goes to that URL's host and to no
+// other, a host a redirect leads to included, and never in cleartext. The
+// HTTP client supplies the retries and the rate limiting, and is left as it
+// is: deSEC allows two writes of record sets a second for one domain.
 package desec
 
 import (
@@ -88,13 +99,22 @@ func list[T any](ctx context.Context, api *call.API, path []string) ([]T, error)
 	}
 }
 
-// Client talks to one deSEC account with two tokens: one that may write
-// into the account's zones, and one whose only right is to create a zone,
-// held apart so the routine token never carries it.
-type Client struct {
-	api *call.API
-	// create is nil when no creation token was given.
-	create *call.API
+// Reader reads the zones of one deSEC account. Any token of the account
+// reads them, one whose policies let it write nothing included.
+type Reader struct {
+	// The field has a name of its own in each of the package's three
+	// types: with one name, a caller's conversion would make a Writer of
+	// a Reader, token and all.
+	reads *call.API
+}
+
+// Writer writes into one deSEC account, with what its token may: the
+// record sets its policies cover, and a new zone when it has the right to
+// create one (perm_create_domain). The two rights are two tokens when the
+// one that writes every day is not to hold the other, and then two
+// Writers.
+type Writer struct {
+	writes *call.API
 }
 
 // Domain is a zone as deSEC returns it.
@@ -122,87 +142,63 @@ type RRset struct {
 	Records []string `json:"records"`
 }
 
-// New returns a client. The HTTP client supplies retries and rate limiting;
-// deSEC allows two record-set writes per second per domain. createToken may
-// be empty: then CreateDomain refuses, and every other call works.
-//
-// The base URL is https. A token goes to its host and to no other, a host
-// a redirect leads to included, and never in cleartext. The HTTP client is
-// left as it is.
-func New(httpClient *http.Client, baseURL, token, createToken string) (*Client, error) {
+// NewReader returns what reads the account's zones with the token.
+func NewReader(httpClient *http.Client, baseURL, token string) (*Reader, error) {
 	api, err := connect(httpClient, baseURL, token)
 	if err != nil {
 		return nil, err
 	}
 
-	client := &Client{api: api}
-
-	if createToken != "" {
-		client.create, err = connect(httpClient, baseURL, createToken)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return client, nil
+	return &Reader{reads: api}, nil
 }
 
-// CanCreateDomains reports whether a creation token was given.
-func (c *Client) CanCreateDomains() bool {
-	return c.create != nil
+// NewWriter returns what writes into the account with the token.
+func NewWriter(httpClient *http.Client, baseURL, token string) (*Writer, error) {
+	api, err := connect(httpClient, baseURL, token)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Writer{writes: api}, nil
 }
 
 // GetDomain returns the zone with its keys. The error of a zone the
 // account does not hold matches fragglerock.ErrNotFound.
-func (c *Client) GetDomain(ctx context.Context, name string) (*Domain, error) {
+func (r *Reader) GetDomain(ctx context.Context, name string) (*Domain, error) {
 	var d Domain
-	if err := c.api.Do(ctx, http.MethodGet, zonePath(name), nil, &d); err != nil {
+	if err := r.reads.Do(ctx, http.MethodGet, zonePath(name), nil, &d); err != nil {
 		return nil, err
 	}
 
 	return &d, nil
 }
 
-// CreateDomain creates the zone with the creation token. deSEC returns the
-// zone's keys in the response, so the DNSSEC chain can be published without
-// a second read.
-func (c *Client) CreateDomain(ctx context.Context, name string) (*Domain, error) {
-	if c.create == nil {
-		return nil, fmt.Errorf(
-			"%w: %s: creating zone %s needs a creation token",
-			fragglerock.ErrInvalid,
-			vendor,
-			name,
-		)
-	}
+// ListRRsets returns every record set of the zone, however many pages
+// deSEC gives them in.
+func (r *Reader) ListRRsets(ctx context.Context, domain string) ([]RRset, error) {
+	return list[RRset](ctx, r.reads, zonePath(domain, "rrsets"))
+}
 
+// CreateDomain creates the zone, which takes a token that may
+// (perm_create_domain). deSEC returns the zone's keys in the answer, so
+// the DNSSEC chain can be published without a read.
+func (w *Writer) CreateDomain(ctx context.Context, name string) (*Domain, error) {
 	var domain Domain
-	if err := c.create.Do(
-		ctx,
-		http.MethodPost,
-		zonePath(),
-		map[string]string{"name": name},
-		&domain,
-	); err != nil {
+	if err := w.writes.Do(ctx, http.MethodPost, zonePath(), map[string]string{"name": name}, &domain); err != nil {
 		return nil, err
 	}
 
 	return &domain, nil
 }
 
-// ListRRsets returns every record set of the zone, however many pages
-// deSEC gives them in.
-func (c *Client) ListRRsets(ctx context.Context, domain string) ([]RRset, error) {
-	return list[RRset](ctx, c.api, zonePath(domain, "rrsets"))
-}
-
 // PutRRsets creates, replaces and deletes record sets in one atomic
 // request: every set given is written as given, and one with no records is
-// deleted. Sets not given are untouched.
-func (c *Client) PutRRsets(ctx context.Context, domain string, sets []RRset) error {
+// deleted. Sets not given are untouched. With no set given, nothing is
+// asked of deSEC.
+func (w *Writer) PutRRsets(ctx context.Context, domain string, sets []RRset) error {
 	if len(sets) == 0 {
 		return nil
 	}
 
-	return c.api.Do(ctx, http.MethodPut, zonePath(domain, "rrsets"), sets, nil)
+	return w.writes.Do(ctx, http.MethodPut, zonePath(domain, "rrsets"), sets, nil)
 }
