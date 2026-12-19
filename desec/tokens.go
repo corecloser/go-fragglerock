@@ -99,16 +99,10 @@ func (a *Admin) HasDomain(ctx context.Context, name string) (bool, error) {
 	}
 }
 
-// Tokens returns the account's tokens. deSEC answers with at most 500 and
-// refuses the request beyond that, which is reported as it comes: no
-// account this tool is for has that many.
+// Tokens returns the account's tokens, however many pages deSEC gives
+// them in.
 func (a *Admin) Tokens(ctx context.Context) ([]Token, error) {
-	var tokens []Token
-	if err := a.client.api.Do(ctx, http.MethodGet, tokenPath(), nil, &tokens); err != nil {
-		return nil, err
-	}
-
-	return tokens, nil
+	return list[Token](ctx, a.client.api, tokenPath())
 }
 
 // CreateToken creates a token and returns it, its secret included. The
@@ -141,14 +135,10 @@ func (a *Admin) SetTokenRights(ctx context.Context, id string, spec TokenSpec) e
 	return a.client.api.Do(ctx, http.MethodPatch, tokenPath(id), spec, nil)
 }
 
-// Policies returns the token's policies.
+// Policies returns the token's policies, however many pages deSEC gives
+// them in.
 func (a *Admin) Policies(ctx context.Context, tokenID string) ([]Policy, error) {
-	var policies []Policy
-	if err := a.client.api.Do(ctx, http.MethodGet, policiesPath(tokenID), nil, &policies); err != nil {
-		return nil, err
-	}
-
-	return policies, nil
+	return list[Policy](ctx, a.client.api, policiesPath(tokenID))
 }
 
 // CreatePolicy adds a policy to the token.

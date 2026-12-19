@@ -7,6 +7,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"go.farcloser.world/fragglerock"
 	"go.farcloser.world/fragglerock/internal/call"
@@ -33,6 +35,57 @@ func connect(httpClient *http.Client, baseURL, token string) (*call.API, error) 
 // is named, or of what is named under that one.
 func zonePath(name ...string) []string {
 	return append([]string{"domains"}, name...)
+}
+
+// list returns every item of one of deSEC's lists. deSEC gives a list in
+// pages of 500, and refuses one of more that is not asked for by page: the
+// first page is the one of an empty cursor, and each names the next in its
+// Link header, by a cursor that is deSEC's alone to read. A list of one
+// page comes with no link at all.
+func list[T any](ctx context.Context, api *call.API, path []string) ([]T, error) {
+	var (
+		all    []T
+		cursor string
+	)
+
+	asked := map[string]bool{}
+
+	for {
+		asked[cursor] = true
+
+		var page []T
+
+		header, err := api.Get(ctx, path, url.Values{"cursor": {cursor}}, &page)
+		if err != nil {
+			return nil, err
+		}
+
+		all = append(all, page...)
+
+		next := call.Link(header, "next")
+		if next == "" {
+			return all, nil
+		}
+
+		// The link is read for its cursor and not followed: the next
+		// page is asked of the API the client was made for, whatever host
+		// and path the link names.
+		following := ""
+		if link, parseErr := url.Parse(next); parseErr == nil {
+			following = link.Query().Get("cursor")
+		}
+
+		// Without this, pages that name one another as the next, or one
+		// that names itself, are read for ever.
+		if following == "" || asked[following] {
+			return nil, fmt.Errorf(
+				"%w: %s: GET %s/: the page after cursor %q is said to be at %q, which was read already",
+				fragglerock.ErrUnexpected, vendor, strings.Join(path, "/"), cursor, next,
+			)
+		}
+
+		cursor = following
+	}
 }
 
 // Client talks to one deSEC account with two tokens: one that may write
@@ -137,14 +190,10 @@ func (c *Client) CreateDomain(ctx context.Context, name string) (*Domain, error)
 	return &domain, nil
 }
 
-// ListRRsets returns every record set of the zone.
+// ListRRsets returns every record set of the zone, however many pages
+// deSEC gives them in.
 func (c *Client) ListRRsets(ctx context.Context, domain string) ([]RRset, error) {
-	var sets []RRset
-	if err := c.api.Do(ctx, http.MethodGet, zonePath(domain, "rrsets"), nil, &sets); err != nil {
-		return nil, err
-	}
-
-	return sets, nil
+	return list[RRset](ctx, c.api, zonePath(domain, "rrsets"))
 }
 
 // PutRRsets creates, replaces and deletes record sets in one atomic
