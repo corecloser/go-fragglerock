@@ -11,14 +11,14 @@ import (
 
 // Admin talks to a deSEC account with a token that may manage tokens
 // (perm_manage_tokens). That token can give itself, or any other, every
-// right the account has: it is the account's root, and it is held apart
-// from the client the plans run with, which never sees it.
+// right the account has: it is the account's root, and is given to
+// nothing else.
 type Admin struct {
 	client *Client
 }
 
-// Token is an API token as deSEC returns it, less what the tool does not
-// read. Secret is the token itself, which deSEC returns once, in the
+// Token is an API token as deSEC returns it, less the fields no call here
+// reads. Secret is the token itself, which deSEC returns once, in the
 // answer to its creation, and never again.
 type Token struct {
 	ID               string `json:"id"`

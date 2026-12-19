@@ -15,7 +15,4 @@ Each package is a typed client for the part of one vendor's API that is used her
 nothing else. The caller supplies the token and the `*http.Client`, which carries the
 retries and the rate limiting; a package reads no environment, file or keychain. None
 holds a desired state, a diff or a plan: what to make of the vendor's answers is the
-consumer's.
-
-The two packages come from [dnsctl](https://github.com/farcloser/dnsctl), which
-reconciles a zones file against both services.
+caller's.

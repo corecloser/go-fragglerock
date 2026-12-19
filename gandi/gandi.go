@@ -58,10 +58,10 @@ func (k Key) Matches(s KeySpec) bool {
 	return k.Algorithm == s.Algorithm && k.Type == s.Type && k.PublicKey == s.PublicKey
 }
 
-// Domain is a registration as Gandi holds it, less everything the tool does
-// not read. A field Gandi's answer lacks is nil, not false or zero: the
-// reader says it does not know, and does not report a lock as off or a
-// domain as expired for want of a field.
+// Domain is a registration as Gandi holds it, less the fields no call here
+// reads. A field Gandi's answer lacks is nil, not false or zero: it is not
+// known, where a lock said to be off or a domain said to have expired
+// would be a fact.
 type Domain struct {
 	// Status is the registry's EPP statuses, clientTransferProhibited
 	// among them when the transfer lock is on.
