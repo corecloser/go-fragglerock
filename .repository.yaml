@@ -1,0 +1,10 @@
+description: "Typed Go clients for the deSEC and Gandi APIs, one package per vendor: zones, record sets, DNSSEC keys and tokens at deSEC; registrations, nameservers and DNSSEC keys at Gandi"
+topics:
+  - api-client
+  - desec
+  - dns
+  - dnssec
+  - gandi
+  - go
+  - go-library
+  - golang
