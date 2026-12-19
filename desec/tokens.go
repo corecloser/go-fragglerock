@@ -7,18 +7,22 @@ import (
 	"net/http"
 
 	"go.farcloser.world/fragglerock"
+	"go.farcloser.world/fragglerock/internal/call"
 )
 
-// Admin talks to a deSEC account with a token that may manage tokens
+// Admin manages the tokens of a deSEC account, with a token that may
 // (perm_manage_tokens). That token can give itself, or any other, every
-// right the account has: it is the account's root, and it is held apart
-// from the client the plans run with, which never sees it.
+// right the account has: it is the account's root, and is given to
+// nothing else. Reading the tokens takes the same right as changing them,
+// so what reads them and what writes them are not two types: deSEC has no
+// token that could only look. What managing tokens needs to read of the
+// account is here too, so that the token makes no other value.
 type Admin struct {
-	client *Client
+	manages *call.API
 }
 
-// Token is an API token as deSEC returns it, less what the tool does not
-// read. Secret is the token itself, which deSEC returns once, in the
+// Token is an API token as deSEC returns it, less the fields no call here
+// reads. Secret is the token itself, which deSEC returns once, in the
 // answer to its creation, and never again.
 type Token struct {
 	ID               string `json:"id"`
@@ -74,20 +78,24 @@ func same(a, b *string) bool {
 	return *a == *b
 }
 
-// NewAdmin returns a client for token management.
+// NewAdmin returns what manages the account's tokens with the token.
 func NewAdmin(httpClient *http.Client, baseURL, token string) (*Admin, error) {
-	client, err := New(httpClient, baseURL, token, "")
+	api, err := connect(httpClient, baseURL, token)
 	if err != nil {
 		return nil, err
 	}
 
-	return &Admin{client: client}, nil
+	return &Admin{manages: api}, nil
 }
 
-// HasDomain reports whether the account holds the zone. A policy can name
+// HasDomain reports whether the account holds the zone: a policy can name
 // only a zone that exists.
 func (a *Admin) HasDomain(ctx context.Context, name string) (bool, error) {
-	_, err := a.client.GetDomain(ctx, name)
+	// The answer is read as the zone it is to be: a success that is
+	// anything else, a portal's page for one, is not a zone held.
+	var held Domain
+
+	err := a.manages.Do(ctx, http.MethodGet, zonePath(name), nil, &held)
 
 	switch {
 	case err == nil:
@@ -102,7 +110,7 @@ func (a *Admin) HasDomain(ctx context.Context, name string) (bool, error) {
 // Tokens returns the account's tokens, however many pages deSEC gives
 // them in.
 func (a *Admin) Tokens(ctx context.Context) ([]Token, error) {
-	return list[Token](ctx, a.client.api, tokenPath())
+	return list[Token](ctx, a.manages, tokenPath())
 }
 
 // CreateToken creates a token and returns it, its secret included. The
@@ -112,7 +120,7 @@ func (a *Admin) Tokens(ctx context.Context) ([]Token, error) {
 // nothing was created; Tokens does.
 func (a *Admin) CreateToken(ctx context.Context, spec TokenSpec) (*Token, error) {
 	var token Token
-	if err := a.client.api.Once(ctx, http.MethodPost, tokenPath(), spec, &token); err != nil {
+	if err := a.manages.Once(ctx, http.MethodPost, tokenPath(), spec, &token); err != nil {
 		return nil, err
 	}
 
@@ -132,32 +140,33 @@ func (a *Admin) CreateToken(ctx context.Context, spec TokenSpec) (*Token, error)
 func (a *Admin) SetTokenRights(ctx context.Context, id string, spec TokenSpec) error {
 	spec.Name = ""
 
-	return a.client.api.Do(ctx, http.MethodPatch, tokenPath(id), spec, nil)
+	return a.manages.Do(ctx, http.MethodPatch, tokenPath(id), spec, nil)
 }
 
 // Policies returns the token's policies, however many pages deSEC gives
 // them in.
 func (a *Admin) Policies(ctx context.Context, tokenID string) ([]Policy, error) {
-	return list[Policy](ctx, a.client.api, policiesPath(tokenID))
+	return list[Policy](ctx, a.manages, policiesPath(tokenID))
 }
 
-// CreatePolicy adds a policy to the token.
+// CreatePolicy adds a policy to the token. One that names a zone the
+// account does not hold is refused by deSEC.
 func (a *Admin) CreatePolicy(ctx context.Context, tokenID string, policy Policy) error {
 	policy.ID = ""
 
-	return a.client.api.Do(ctx, http.MethodPost, policiesPath(tokenID), policy, nil)
+	return a.manages.Do(ctx, http.MethodPost, policiesPath(tokenID), policy, nil)
 }
 
 // SetPolicyWrite sets whether the policy lets the token write.
 func (a *Admin) SetPolicyWrite(ctx context.Context, tokenID, policyID string, write bool) error {
-	return a.client.api.Do(
+	return a.manages.Do(
 		ctx, http.MethodPatch, policiesPath(tokenID, policyID), map[string]bool{"perm_write": write}, nil,
 	)
 }
 
 // DeletePolicy removes a policy from the token.
 func (a *Admin) DeletePolicy(ctx context.Context, tokenID, policyID string) error {
-	return a.client.api.Do(ctx, http.MethodDelete, policiesPath(tokenID, policyID), nil, nil)
+	return a.manages.Do(ctx, http.MethodDelete, policiesPath(tokenID, policyID), nil, nil)
 }
 
 // tokenPath is the path of the account's tokens, or of the one of them
