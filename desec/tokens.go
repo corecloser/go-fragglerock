@@ -2,11 +2,11 @@ package desec
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 
-	"github.com/mycophonic/primordium/fault"
+	"go.farcloser.world/fragglerock"
 )
 
 // Admin talks to a deSEC account with a token that may manage tokens
@@ -92,7 +92,7 @@ func (a *Admin) HasDomain(ctx context.Context, name string) (bool, error) {
 	switch {
 	case err == nil:
 		return true, nil
-	case IsNotFound(err):
+	case errors.Is(err, fragglerock.ErrNotFound):
 		return false, nil
 	default:
 		return false, err
@@ -104,7 +104,7 @@ func (a *Admin) HasDomain(ctx context.Context, name string) (bool, error) {
 // account this tool is for has that many.
 func (a *Admin) Tokens(ctx context.Context) ([]Token, error) {
 	var tokens []Token
-	if err := a.client.do(ctx, http.MethodGet, "auth/tokens/", nil, &tokens); err != nil {
+	if err := a.client.api.Do(ctx, http.MethodGet, tokenPath(), nil, &tokens); err != nil {
 		return nil, err
 	}
 
@@ -118,14 +118,15 @@ func (a *Admin) Tokens(ctx context.Context) ([]Token, error) {
 // nothing was created; Tokens does.
 func (a *Admin) CreateToken(ctx context.Context, spec TokenSpec) (*Token, error) {
 	var token Token
-	if err := a.client.send(ctx, a.client.token, http.MethodPost, "auth/tokens/", spec, &token, true); err != nil {
+	if err := a.client.api.Once(ctx, http.MethodPost, tokenPath(), spec, &token); err != nil {
 		return nil, err
 	}
 
 	if token.ID == "" || token.Secret == "" {
 		return nil, fmt.Errorf(
-			"%w: deSEC created a token and returned no id or no secret",
-			fault.ErrUnacceptableResponse,
+			"%w: %s created a token and returned no id or no secret",
+			fragglerock.ErrUnexpected,
+			vendor,
 		)
 	}
 
@@ -137,13 +138,13 @@ func (a *Admin) CreateToken(ctx context.Context, spec TokenSpec) (*Token, error)
 func (a *Admin) SetTokenRights(ctx context.Context, id string, spec TokenSpec) error {
 	spec.Name = ""
 
-	return a.client.do(ctx, http.MethodPatch, tokenPath(id), spec, nil)
+	return a.client.api.Do(ctx, http.MethodPatch, tokenPath(id), spec, nil)
 }
 
 // Policies returns the token's policies.
 func (a *Admin) Policies(ctx context.Context, tokenID string) ([]Policy, error) {
 	var policies []Policy
-	if err := a.client.do(ctx, http.MethodGet, policiesPath(tokenID), nil, &policies); err != nil {
+	if err := a.client.api.Do(ctx, http.MethodGet, policiesPath(tokenID), nil, &policies); err != nil {
 		return nil, err
 	}
 
@@ -154,26 +155,29 @@ func (a *Admin) Policies(ctx context.Context, tokenID string) ([]Policy, error) 
 func (a *Admin) CreatePolicy(ctx context.Context, tokenID string, policy Policy) error {
 	policy.ID = ""
 
-	return a.client.do(ctx, http.MethodPost, policiesPath(tokenID), policy, nil)
+	return a.client.api.Do(ctx, http.MethodPost, policiesPath(tokenID), policy, nil)
 }
 
 // SetPolicyWrite sets whether the policy lets the token write.
 func (a *Admin) SetPolicyWrite(ctx context.Context, tokenID, policyID string, write bool) error {
-	return a.client.do(
-		ctx, http.MethodPatch, policiesPath(tokenID)+url.PathEscape(policyID)+"/",
-		map[string]bool{"perm_write": write}, nil,
+	return a.client.api.Do(
+		ctx, http.MethodPatch, policiesPath(tokenID, policyID), map[string]bool{"perm_write": write}, nil,
 	)
 }
 
 // DeletePolicy removes a policy from the token.
 func (a *Admin) DeletePolicy(ctx context.Context, tokenID, policyID string) error {
-	return a.client.do(ctx, http.MethodDelete, policiesPath(tokenID)+url.PathEscape(policyID)+"/", nil, nil)
+	return a.client.api.Do(ctx, http.MethodDelete, policiesPath(tokenID, policyID), nil, nil)
 }
 
-func tokenPath(id string) string {
-	return "auth/tokens/" + url.PathEscape(id) + "/"
+// tokenPath is the path of the account's tokens, or of the one of them
+// that is named.
+func tokenPath(id ...string) []string {
+	return append([]string{"auth", "tokens"}, id...)
 }
 
-func policiesPath(tokenID string) string {
-	return tokenPath(tokenID) + "policies/rrsets/"
+// policiesPath is the path of a token's policies, or of the one of them
+// that is named.
+func policiesPath(tokenID string, policyID ...string) []string {
+	return append(tokenPath(tokenID, "policies", "rrsets"), policyID...)
 }

@@ -2,4 +2,4 @@ module go.farcloser.world/fragglerock
 
 go 1.27.0
 
-require github.com/mycophonic/primordium v0.15.1
+require go.farcloser.world/xhttp v0.0.0-20261219164428-c62114d280db

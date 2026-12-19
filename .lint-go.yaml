@@ -71,7 +71,12 @@ golangci:
       depguard:
         rules:
           main:
-            # The clients take their error classes from primordium/fault.
-            # Everything else stays the baseline's $gostd.
+            # The clients stand on go-xhttp, and on nothing else beside the
+            # baseline's $gostd.
             allow:
-              - github.com/mycophonic/primordium
+              - go.farcloser.world/xhttp
+      wrapcheck:
+        # An error of the module's own request path names the vendor, the
+        # method and the path already: a vendor's package returns it as it is.
+        ignore-package-globs:
+          - go.farcloser.world/fragglerock/internal/*

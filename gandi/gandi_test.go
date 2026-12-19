@@ -8,8 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/mycophonic/primordium/fault"
-
+	"go.farcloser.world/fragglerock"
 	"go.farcloser.world/fragglerock/gandi"
 )
 
@@ -17,8 +16,8 @@ func TestNewRejectsEmptyToken(t *testing.T) {
 	t.Parallel()
 
 	_, err := gandi.New(http.DefaultClient, gandi.DefaultBaseURL, "")
-	if !errors.Is(err, fault.ErrInvalidArgument) {
-		t.Fatalf("err = %v, want ErrInvalidArgument", err)
+	if !errors.Is(err, fragglerock.ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalid", err)
 	}
 }
 
@@ -31,7 +30,7 @@ func TestNameserversAndKeys(t *testing.T) {
 		deleted string
 	)
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer pat" {
 			http.Error(w, "no token", http.StatusForbidden)
 
@@ -108,7 +107,7 @@ func TestNameserversAndKeys(t *testing.T) {
 	}
 
 	_, err = c.Nameservers(ctx, "absent.org")
-	if !errors.Is(err, fault.ErrNotFound) {
+	if !errors.Is(err, fragglerock.ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
 
@@ -118,8 +117,11 @@ func TestNameserversAndKeys(t *testing.T) {
 	}
 
 	_, err = bad.Nameservers(ctx, "example.org")
-	if !errors.Is(err, fault.ErrAuthenticationFailure) {
-		t.Fatalf("err = %v, want ErrAuthenticationFailure", err)
+
+	var refusal *fragglerock.Error
+	if !errors.Is(err, fragglerock.ErrUnauthorized) || !errors.As(err, &refusal) ||
+		refusal.Status != http.StatusForbidden || refusal.Vendor != "Gandi" {
+		t.Fatalf("err = %v, want Gandi's ErrUnauthorized with a 403", err)
 	}
 }
 
@@ -128,7 +130,7 @@ func TestNameserversAndKeys(t *testing.T) {
 func TestDomainReadsTheRegistration(t *testing.T) {
 	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v5/domain/domains/example.org":
 			_, _ = io.WriteString(w, `{
@@ -179,7 +181,44 @@ func TestDomainReadsTheRegistration(t *testing.T) {
 		t.Errorf("a field the answer lacks is not nil: %+v", bare)
 	}
 
-	if _, err = c.Domain(t.Context(), "absent.org"); !errors.Is(err, fault.ErrNotFound) {
+	if _, err = c.Domain(t.Context(), "absent.org"); !errors.Is(err, fragglerock.ErrNotFound) {
 		t.Errorf("absent domain: err = %v, want ErrNotFound", err)
+	}
+}
+
+// A name is one step of a request's path, and one that could be read as
+// more makes no request.
+func TestANameIsOneStepOfThePath(t *testing.T) {
+	t.Parallel()
+
+	requests := make(chan string, 4)
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Method + " " + r.RequestURI
+
+		_, _ = io.WriteString(w, `[]`)
+	}))
+	defer srv.Close()
+
+	c, err := gandi.New(srv.Client(), srv.URL+"/v5/domain", "pat")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = c.Keys(t.Context(), "example.org?x#y")
+	if want := "GET /v5/domain/domains/example.org%3Fx%23y/dnskeys"; err != nil || len(requests) != 1 {
+		t.Fatalf("err = %v, after %d requests; want %q", err, len(requests), want)
+	} else if got := <-requests; got != want {
+		t.Fatalf("asked %q, want %q", got, want)
+	}
+
+	for _, name := range []string{"..", "example.org/../../billing", `example.org\..\..\billing`, ""} {
+		if _, err = c.Keys(t.Context(), name); !errors.Is(err, fragglerock.ErrInvalid) || len(requests) != 0 {
+			t.Fatalf("%q: err = %v, after %d requests; want ErrInvalid and none", name, err, len(requests))
+		}
+
+		if err = c.DeleteKey(t.Context(), name, 7); !errors.Is(err, fragglerock.ErrInvalid) || len(requests) != 0 {
+			t.Fatalf("%q: err = %v, after %d requests; want ErrInvalid and none", name, err, len(requests))
+		}
 	}
 }
