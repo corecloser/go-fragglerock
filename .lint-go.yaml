@@ -65,3 +65,13 @@
 #   unshipped:                       # the main packages under cmd/ no release ships (book/releasing.md):
 #     - ./cmd/gen                    #   built and run from the tree; one command per entry, read by
 #                                    #   limen's workflows rule, nothing for golangci-lint
+golangci:
+  linters:
+    settings:
+      depguard:
+        rules:
+          main:
+            # The clients take their error classes from primordium/fault.
+            # Everything else stays the baseline's $gostd.
+            allow:
+              - github.com/mycophonic/primordium
