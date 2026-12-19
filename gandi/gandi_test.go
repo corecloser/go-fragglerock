@@ -185,3 +185,40 @@ func TestDomainReadsTheRegistration(t *testing.T) {
 		t.Errorf("absent domain: err = %v, want ErrNotFound", err)
 	}
 }
+
+// A name is one step of a request's path, and one that could be read as
+// more makes no request.
+func TestANameIsOneStepOfThePath(t *testing.T) {
+	t.Parallel()
+
+	requests := make(chan string, 4)
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Method + " " + r.RequestURI
+
+		_, _ = io.WriteString(w, `[]`)
+	}))
+	defer srv.Close()
+
+	c, err := gandi.New(srv.Client(), srv.URL+"/v5/domain", "pat")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = c.Keys(t.Context(), "example.org?x#y")
+	if want := "GET /v5/domain/domains/example.org%3Fx%23y/dnskeys"; err != nil || len(requests) != 1 {
+		t.Fatalf("err = %v, after %d requests; want %q", err, len(requests), want)
+	} else if got := <-requests; got != want {
+		t.Fatalf("asked %q, want %q", got, want)
+	}
+
+	for _, name := range []string{"..", "example.org/../../billing", `example.org\..\..\billing`, ""} {
+		if _, err = c.Keys(t.Context(), name); !errors.Is(err, fragglerock.ErrInvalid) || len(requests) != 0 {
+			t.Fatalf("%q: err = %v, after %d requests; want ErrInvalid and none", name, err, len(requests))
+		}
+
+		if err = c.DeleteKey(t.Context(), name, 7); !errors.Is(err, fragglerock.ErrInvalid) || len(requests) != 0 {
+			t.Fatalf("%q: err = %v, after %d requests; want ErrInvalid and none", name, err, len(requests))
+		}
+	}
+}

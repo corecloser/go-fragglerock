@@ -12,17 +12,28 @@ import (
 	"go.farcloser.world/fragglerock/internal/call"
 )
 
-// vendor is deSEC's name, as an error says it.
-const vendor = "deSEC"
-
-// scheme is the scheme of the Authorization deSEC reads a token from.
-const scheme = "Token"
-
 // DefaultBaseURL is the production API.
 const DefaultBaseURL = "https://desec.io/api/v1/"
 
 // maxResponseBytes caps a response body; a zone's record sets are small.
 const maxResponseBytes = 8 << 20
+
+// vendor is deSEC's name, as an error says it.
+const vendor = "deSEC"
+
+// connect returns deSEC's API under a token. Every path of it ends with a
+// slash.
+func connect(httpClient *http.Client, baseURL, token string) (*call.API, error) {
+	return call.New(
+		call.Vendor{Name: vendor, Scheme: "Token", Limit: maxResponseBytes, Slash: true}, httpClient, baseURL, token,
+	)
+}
+
+// zonePath is the path of the account's zones, or of the one of them that
+// is named, or of what is named under that one.
+func zonePath(name ...string) []string {
+	return append([]string{"domains"}, name...)
+}
 
 // Client talks to one deSEC account with two tokens: one that may write
 // into the account's zones, and one whose only right is to create a zone,
@@ -66,7 +77,7 @@ type RRset struct {
 // a redirect leads to included, and never in cleartext. The HTTP client is
 // left as it is.
 func New(httpClient *http.Client, baseURL, token, createToken string) (*Client, error) {
-	api, err := call.New(vendor, httpClient, baseURL, scheme, token, maxResponseBytes)
+	api, err := connect(httpClient, baseURL, token)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +85,7 @@ func New(httpClient *http.Client, baseURL, token, createToken string) (*Client, 
 	client := &Client{api: api}
 
 	if createToken != "" {
-		client.create, err = call.New(vendor, httpClient, baseURL, scheme, createToken, maxResponseBytes)
+		client.create, err = connect(httpClient, baseURL, createToken)
 		if err != nil {
 			return nil, err
 		}
@@ -92,7 +103,7 @@ func (c *Client) CanCreateDomains() bool {
 // account does not hold matches fragglerock.ErrNotFound.
 func (c *Client) GetDomain(ctx context.Context, name string) (*Domain, error) {
 	var d Domain
-	if err := c.api.Do(ctx, http.MethodGet, "domains/"+name+"/", nil, &d); err != nil {
+	if err := c.api.Do(ctx, http.MethodGet, zonePath(name), nil, &d); err != nil {
 		return nil, err
 	}
 
@@ -104,11 +115,22 @@ func (c *Client) GetDomain(ctx context.Context, name string) (*Domain, error) {
 // a second read.
 func (c *Client) CreateDomain(ctx context.Context, name string) (*Domain, error) {
 	if c.create == nil {
-		return nil, fmt.Errorf("%w: %s: creating zone %s needs a creation token", fragglerock.ErrInvalid, vendor, name)
+		return nil, fmt.Errorf(
+			"%w: %s: creating zone %s needs a creation token",
+			fragglerock.ErrInvalid,
+			vendor,
+			name,
+		)
 	}
 
 	var domain Domain
-	if err := c.create.Do(ctx, http.MethodPost, "domains/", map[string]string{"name": name}, &domain); err != nil {
+	if err := c.create.Do(
+		ctx,
+		http.MethodPost,
+		zonePath(),
+		map[string]string{"name": name},
+		&domain,
+	); err != nil {
 		return nil, err
 	}
 
@@ -118,7 +140,7 @@ func (c *Client) CreateDomain(ctx context.Context, name string) (*Domain, error)
 // ListRRsets returns every record set of the zone.
 func (c *Client) ListRRsets(ctx context.Context, domain string) ([]RRset, error) {
 	var sets []RRset
-	if err := c.api.Do(ctx, http.MethodGet, "domains/"+domain+"/rrsets/", nil, &sets); err != nil {
+	if err := c.api.Do(ctx, http.MethodGet, zonePath(domain, "rrsets"), nil, &sets); err != nil {
 		return nil, err
 	}
 
@@ -133,5 +155,5 @@ func (c *Client) PutRRsets(ctx context.Context, domain string, sets []RRset) err
 		return nil
 	}
 
-	return c.api.Do(ctx, http.MethodPut, "domains/"+domain+"/rrsets/", sets, nil)
+	return c.api.Do(ctx, http.MethodPut, zonePath(domain, "rrsets"), sets, nil)
 }

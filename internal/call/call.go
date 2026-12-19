@@ -7,10 +7,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"go.farcloser.world/xhttp"
 
@@ -20,39 +22,64 @@ import (
 // messageLimit is how much of a refusal's body its error keeps.
 const messageLimit = 4 << 10
 
-// API is one vendor's API under one token.
-type API struct {
-	vendor string
-	client *http.Client
-	base   *url.URL
-	limit  int64
+// Vendor is what one vendor's API has of its own.
+type Vendor struct {
+	// Name is the vendor's, as an error says it.
+	Name string
+	// Scheme is the scheme of the Authorization the API reads a token
+	// from.
+	Scheme string
+	// Limit is how many bytes of an answer are read at most.
+	Limit int64
+	// Slash says that every path of the API ends with a slash.
+	Slash bool
 }
 
-// New returns the API of vendor at baseURL, which every path of a request
-// follows, reached through client with the token under scheme. No answer
-// is read past limit bytes.
+// API is one vendor's API under one token.
+type API struct {
+	vendor Vendor
+	client *http.Client
+	// base ends with a slash.
+	base string
+}
+
+// New returns the vendor's API at baseURL, which every path of a request
+// follows, reached through client with the token.
 //
 // The token is a credential of xhttp's for the base URL's host: it goes to
 // that host, over https, and with no request a redirect leads elsewhere.
 // The client is the caller's and is left as it is: the API has a copy of
 // it, on the same transport.
-func New(vendor string, client *http.Client, baseURL, scheme, token string, limit int64) (*API, error) {
+func New(vendor Vendor, client *http.Client, baseURL, token string) (*API, error) {
 	if client == nil {
-		return nil, fmt.Errorf("%w: %s: no HTTP client", fragglerock.ErrInvalid, vendor)
+		return nil, fmt.Errorf("%w: %s: no HTTP client", fragglerock.ErrInvalid, vendor.Name)
 	}
 
+	// A refused base URL is never said whole: one may hold a password or a
+	// key, and the error of url.Parse quotes all of it.
 	base, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: base URL %q: %w", fragglerock.ErrInvalid, vendor, baseURL, err)
+		if parse, ok := errors.AsType[*url.Error](err); ok {
+			err = parse.Err
+		}
+
+		return nil, fmt.Errorf("%w: %s: base URL: %w", fragglerock.ErrInvalid, vendor.Name, err)
 	}
 
-	if base.Scheme != "https" {
-		return nil, fmt.Errorf("%w: %s: base URL %q is not https", fragglerock.ErrInvalid, vendor, baseURL)
+	said := (&url.URL{Scheme: base.Scheme, Host: base.Host, Path: base.Path}).String()
+
+	switch {
+	case base.Scheme != "https":
+		return nil, fmt.Errorf("%w: %s: base URL %q is not https", fragglerock.ErrInvalid, vendor.Name, said)
+	case base.User != nil, base.RawQuery != "", base.ForceQuery, base.Fragment != "":
+		return nil, fmt.Errorf(
+			"%w: %s: base URL %q has more than a host and a path", fragglerock.ErrInvalid, vendor.Name, said,
+		)
 	}
 
-	credential, err := xhttp.NewCredential(scheme, token, base.Host)
+	credential, err := xhttp.NewCredential(vendor.Scheme, token, base.Host)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", fragglerock.ErrInvalid, vendor, err)
+		return nil, fmt.Errorf("%w: %s: %w", fragglerock.ErrInvalid, vendor.Name, err)
 	}
 
 	transport := client.Transport
@@ -63,12 +90,19 @@ func New(vendor string, client *http.Client, baseURL, scheme, token string, limi
 	authorized := *client
 	authorized.Transport = xhttp.Authorize(transport, credential)
 
-	return &API{vendor: vendor, client: &authorized, base: base, limit: limit}, nil
+	return &API{
+		vendor: vendor,
+		client: &authorized,
+		base:   strings.TrimSuffix(base.String(), "/") + "/",
+	}, nil
 }
 
-// Do makes the request and decodes its answer into out. A body that is
-// not nil is sent as JSON; an out that is nil reads no answer.
-func (a *API) Do(ctx context.Context, method, path string, body, out any) error {
+// Do makes the request and decodes its answer into out. The path is its
+// segments under the API's base, each of them one name: one that could
+// be read as more than a name, or as a step in the path, is refused, and
+// nothing is sent. A body that is not nil is sent as JSON; an out that is
+// nil reads no answer.
+func (a *API) Do(ctx context.Context, method string, path []string, body, out any) error {
 	return a.send(ctx, method, path, body, out, false)
 }
 
@@ -76,14 +110,44 @@ func (a *API) Do(ctx context.Context, method, path string, body, out any) error 
 // creation whose second copy is a second thing. Its body cannot be read
 // again, which is what a client that sends a request again needs of one:
 // whatever the caller's client retries, it does not retry this.
-func (a *API) Once(ctx context.Context, method, path string, body, out any) error {
+func (a *API) Once(ctx context.Context, method string, path []string, body, out any) error {
 	return a.send(ctx, method, path, body, out, true)
 }
 
-func (a *API) send(ctx context.Context, method, path string, body, out any, once bool) error {
-	ref, err := url.Parse(path)
+// escaped is the path as a URL writes it. A segment that is empty, or
+// that a server reads as a step in the path and not as a name, is refused:
+// with it the request would be for another path than the one it is made
+// for. One that holds a slash is such a segment however it is escaped: a
+// server that decodes a path before it routes reads %2F as a slash.
+func (a *API) escaped(path []string) (string, error) {
+	var written strings.Builder
+
+	for index, segment := range path {
+		if segment == "" || segment == "." || segment == ".." || strings.ContainsAny(segment, `/\`) {
+			return "", fmt.Errorf(
+				"%w: %s: %q is no name in a path, after %q",
+				fragglerock.ErrInvalid, a.vendor.Name, segment, written.String(),
+			)
+		}
+
+		if index > 0 {
+			written.WriteByte('/')
+		}
+
+		written.WriteString(url.PathEscape(segment))
+	}
+
+	if a.vendor.Slash {
+		written.WriteByte('/')
+	}
+
+	return written.String(), nil
+}
+
+func (a *API) send(ctx context.Context, method string, segments []string, body, out any, once bool) error {
+	path, err := a.escaped(segments)
 	if err != nil {
-		return fmt.Errorf("%w: %s: path %q: %w", fragglerock.ErrInvalid, a.vendor, path, err)
+		return err
 	}
 
 	var payload io.Reader
@@ -91,15 +155,15 @@ func (a *API) send(ctx context.Context, method, path string, body, out any, once
 	if body != nil {
 		encoded, encodeErr := json.Marshal(body)
 		if encodeErr != nil {
-			return fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrInvalid, a.vendor, method, path, encodeErr)
+			return fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrInvalid, a.vendor.Name, method, path, encodeErr)
 		}
 
 		payload = bytes.NewReader(encoded)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, a.base.ResolveReference(ref).String(), payload)
+	req, err := http.NewRequestWithContext(ctx, method, a.base+path, payload)
 	if err != nil {
-		return fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrInvalid, a.vendor, method, path, err)
+		return fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrInvalid, a.vendor.Name, method, path, err)
 	}
 
 	if once {
@@ -114,20 +178,20 @@ func (a *API) send(ctx context.Context, method, path string, body, out any, once
 
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s: %s %s: %w", a.vendor, method, path, err)
+		return fmt.Errorf("%s: %s %s: %w", a.vendor.Name, method, path, err)
 	}
 
 	defer func() { _ = resp.Body.Close() }()
 
 	// The cap keeps a wrong endpoint from streaming for ever.
-	data, err := io.ReadAll(io.LimitReader(resp.Body, a.limit))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, a.vendor.Limit))
 	if err != nil {
-		return fmt.Errorf("%s: %s %s: reading the answer: %w", a.vendor, method, path, err)
+		return fmt.Errorf("%s: %s %s: reading the answer: %w", a.vendor.Name, method, path, err)
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return &fragglerock.Error{
-			Vendor:  a.vendor,
+			Vendor:  a.vendor.Name,
 			Method:  method,
 			Path:    path,
 			Status:  resp.StatusCode,
@@ -140,7 +204,7 @@ func (a *API) send(ctx context.Context, method, path string, body, out any, once
 	}
 
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrUnexpected, a.vendor, method, path, err)
+		return fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrUnexpected, a.vendor.Name, method, path, err)
 	}
 
 	return nil

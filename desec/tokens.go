@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 
 	"go.farcloser.world/fragglerock"
 )
@@ -105,7 +104,7 @@ func (a *Admin) HasDomain(ctx context.Context, name string) (bool, error) {
 // account this tool is for has that many.
 func (a *Admin) Tokens(ctx context.Context) ([]Token, error) {
 	var tokens []Token
-	if err := a.client.api.Do(ctx, http.MethodGet, "auth/tokens/", nil, &tokens); err != nil {
+	if err := a.client.api.Do(ctx, http.MethodGet, tokenPath(), nil, &tokens); err != nil {
 		return nil, err
 	}
 
@@ -119,7 +118,7 @@ func (a *Admin) Tokens(ctx context.Context) ([]Token, error) {
 // nothing was created; Tokens does.
 func (a *Admin) CreateToken(ctx context.Context, spec TokenSpec) (*Token, error) {
 	var token Token
-	if err := a.client.api.Once(ctx, http.MethodPost, "auth/tokens/", spec, &token); err != nil {
+	if err := a.client.api.Once(ctx, http.MethodPost, tokenPath(), spec, &token); err != nil {
 		return nil, err
 	}
 
@@ -162,20 +161,23 @@ func (a *Admin) CreatePolicy(ctx context.Context, tokenID string, policy Policy)
 // SetPolicyWrite sets whether the policy lets the token write.
 func (a *Admin) SetPolicyWrite(ctx context.Context, tokenID, policyID string, write bool) error {
 	return a.client.api.Do(
-		ctx, http.MethodPatch, policiesPath(tokenID)+url.PathEscape(policyID)+"/",
-		map[string]bool{"perm_write": write}, nil,
+		ctx, http.MethodPatch, policiesPath(tokenID, policyID), map[string]bool{"perm_write": write}, nil,
 	)
 }
 
 // DeletePolicy removes a policy from the token.
 func (a *Admin) DeletePolicy(ctx context.Context, tokenID, policyID string) error {
-	return a.client.api.Do(ctx, http.MethodDelete, policiesPath(tokenID)+url.PathEscape(policyID)+"/", nil, nil)
+	return a.client.api.Do(ctx, http.MethodDelete, policiesPath(tokenID, policyID), nil, nil)
 }
 
-func tokenPath(id string) string {
-	return "auth/tokens/" + url.PathEscape(id) + "/"
+// tokenPath is the path of the account's tokens, or of the one of them
+// that is named.
+func tokenPath(id ...string) []string {
+	return append([]string{"auth", "tokens"}, id...)
 }
 
-func policiesPath(tokenID string) string {
-	return tokenPath(tokenID) + "policies/rrsets/"
+// policiesPath is the path of a token's policies, or of the one of them
+// that is named.
+func policiesPath(tokenID string, policyID ...string) []string {
+	return append(tokenPath(tokenID, "policies", "rrsets"), policyID...)
 }

@@ -309,13 +309,20 @@ func TestWhatAClientIsMadeOf(t *testing.T) {
 	t.Parallel()
 
 	for name, base := range map[string]string{
-		"cleartext": "http://desec.example/api/v1/",
-		"no scheme": "desec.example/api/v1/",
-		"no host":   "https:///api/v1/",
-		"no URL":    "://",
+		"cleartext":           "http://desec.example/api/v1/",
+		"no scheme":           "desec.example/api/v1/",
+		"no host":             "https:///api/v1/",
+		"no URL":              "://",
+		"a query":             "https://desec.example/api/v1/?page=2",
+		"a part":              "https://desec.example/api/v1/#tokens",
+		"a user":              "https://someone:hunter2@desec.example/api/v1/",
+		"a key":               "https://desec.example/api/v1/?key=hunter2",
+		"a user in cleartext": "http://someone:hunter2@desec.example/api/v1/",
+		"a user and no URL":   "https://someone:hunter2@desec.example:port/api/v1/",
 	} {
-		if _, err := desec.New(http.DefaultClient, base, "secret", ""); !errors.Is(err, fragglerock.ErrInvalid) {
-			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
+		_, err := desec.New(http.DefaultClient, base, "secret", "")
+		if !errors.Is(err, fragglerock.ErrInvalid) || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%s: err = %v, want ErrInvalid, and nothing of the URL that is not its host and path", name, err)
 		}
 	}
 
@@ -332,5 +339,110 @@ func TestWhatAClientIsMadeOf(t *testing.T) {
 	mine := &http.Client{}
 	if _, err := desec.New(mine, desec.DefaultBaseURL, "secret", ""); err != nil || mine.Transport != nil {
 		t.Errorf("err = %v, and the caller's transport is now %v", err, mine.Transport)
+	}
+}
+
+// asked is a server that answers every request with an empty object and
+// says, in order, what was asked of it.
+func asked(t *testing.T) (*httptest.Server, func() []string) {
+	t.Helper()
+
+	requests := make(chan string, 16)
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Method + " " + r.RequestURI
+
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	return srv, func() []string {
+		var seen []string
+
+		for {
+			select {
+			case request := <-requests:
+				seen = append(seen, request)
+			default:
+				return seen
+			}
+		}
+	}
+}
+
+// A name is one step of a request's path: a zone named with a slash, or
+// with what a server reads as a step back, makes no request, where it
+// would make one for another path, with the token that goes with it.
+func TestANameIsOneStepOfThePath(t *testing.T) {
+	t.Parallel()
+
+	srv, seen := asked(t)
+
+	c, err := desec.New(srv.Client(), srv.URL+"/api/v1/", "secret", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, want := range map[string]string{
+		"example.org":  "GET /api/v1/domains/example.org/",
+		"a?c=d#e":      "GET /api/v1/domains/a%3Fc=d%23e/",
+		"a%2Fb":        "GET /api/v1/domains/a%252Fb/",
+		"example.org.": "GET /api/v1/domains/example.org./",
+	} {
+		_, err = c.GetDomain(t.Context(), name)
+		if got := seen(); err != nil || len(got) != 1 || got[0] != want {
+			t.Errorf("%q: asked %q, want %q; err = %v", name, got, want, err)
+		}
+	}
+
+	for _, name := range []string{
+		"", ".", "..", "../auth/tokens", "example.org/../..", "example.org/rrsets", `..\auth\tokens`, "/", `\`,
+	} {
+		_, err = c.GetDomain(t.Context(), name)
+		if got := seen(); !errors.Is(err, fragglerock.ErrInvalid) || len(got) != 0 {
+			t.Errorf("%q: err = %v, asked %q; want ErrInvalid and no request", name, err, got)
+		}
+
+		err = c.PutRRsets(t.Context(), name, []desec.RRset{{Type: "A", TTL: 3600, Records: []string{"192.0.2.1"}}})
+		if got := seen(); !errors.Is(err, fragglerock.ErrInvalid) || len(got) != 0 {
+			t.Errorf("%q: err = %v, asked %q; want ErrInvalid and no request", name, err, got)
+		}
+	}
+
+	admin, err := desec.NewAdmin(srv.Client(), srv.URL+"/api/v1/", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = admin.DeletePolicy(t.Context(), "a b", "c")
+	if got, want := seen(), "DELETE /api/v1/auth/tokens/a%20b/policies/rrsets/c/"; err != nil || len(got) != 1 ||
+		got[0] != want {
+		t.Errorf("asked %q, want %q; err = %v", got, want, err)
+	}
+
+	for _, ids := range [][2]string{{"..", "c"}, {"a/b", "c"}, {"a", "c/d"}, {"a", ""}} {
+		err = admin.DeletePolicy(t.Context(), ids[0], ids[1])
+		if got := seen(); !errors.Is(err, fragglerock.ErrInvalid) || len(got) != 0 {
+			t.Errorf("%q: err = %v, asked %q; want ErrInvalid and no request", ids, err, got)
+		}
+	}
+}
+
+// A base URL is the same API with a slash at its end and without.
+func TestABaseURLWithNoSlashAtItsEnd(t *testing.T) {
+	t.Parallel()
+
+	srv, seen := asked(t)
+
+	for _, base := range []string{srv.URL + "/api/v1/", srv.URL + "/api/v1"} {
+		c, err := desec.New(srv.Client(), base, "secret", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = c.GetDomain(t.Context(), "example.org")
+		if got, want := seen(), "GET /api/v1/domains/example.org/"; err != nil || len(got) != 1 || got[0] != want {
+			t.Errorf("%s: asked %q, want %q; err = %v", base, got, want, err)
+		}
 	}
 }

@@ -12,12 +12,6 @@ import (
 	"go.farcloser.world/fragglerock/internal/call"
 )
 
-// vendor is Gandi's name, as an error says it.
-const vendor = "Gandi"
-
-// scheme is the scheme of the Authorization Gandi reads a token from.
-const scheme = "Bearer"
-
 // DefaultBaseURL is the production API, domain section.
 const DefaultBaseURL = "https://api.gandi.net/v5/domain/"
 
@@ -27,6 +21,17 @@ const KeyTypeKSK = "ksk"
 
 // maxResponseBytes caps a response body; a key list is small.
 const maxResponseBytes = 1 << 20
+
+// domainPath is the path of a domain, or of what is named under it.
+func domainPath(domain string, under ...string) []string {
+	return append([]string{"domains", domain}, under...)
+}
+
+// keysPath is the path of a domain's keys, or of the one of them that is
+// named.
+func keysPath(domain string, id ...string) []string {
+	return append(domainPath(domain, "dnskeys"), id...)
+}
 
 // Client talks to one Gandi account through a personal access token.
 type Client struct {
@@ -81,7 +86,9 @@ type Dates struct {
 // and to no other, a host a redirect leads to included, and never in
 // cleartext. The HTTP client is left as it is.
 func New(httpClient *http.Client, baseURL, token string) (*Client, error) {
-	api, err := call.New(vendor, httpClient, baseURL, scheme, token, maxResponseBytes)
+	api, err := call.New(
+		call.Vendor{Name: "Gandi", Scheme: "Bearer", Limit: maxResponseBytes}, httpClient, baseURL, token,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +99,7 @@ func New(httpClient *http.Client, baseURL, token string) (*Client, error) {
 // Nameservers returns the domain's delegation.
 func (c *Client) Nameservers(ctx context.Context, domain string) ([]string, error) {
 	var ns []string
-	if err := c.api.Do(ctx, http.MethodGet, "domains/"+domain+"/nameservers", nil, &ns); err != nil {
+	if err := c.api.Do(ctx, http.MethodGet, domainPath(domain, "nameservers"), nil, &ns); err != nil {
 		return nil, err
 	}
 
@@ -102,22 +109,29 @@ func (c *Client) Nameservers(ctx context.Context, domain string) ([]string, erro
 // Domain returns the domain's registration.
 func (c *Client) Domain(ctx context.Context, domain string) (*Domain, error) {
 	var details Domain
-	if err := c.api.Do(ctx, http.MethodGet, "domains/"+domain, nil, &details); err != nil {
+	if err := c.api.Do(ctx, http.MethodGet, domainPath(domain), nil, &details); err != nil {
 		return nil, err
 	}
 
 	return &details, nil
 }
 
+// delegation is what replacing a domain's delegation takes.
+type delegation struct {
+	Nameservers []string `json:"nameservers"`
+}
+
 // SetNameservers replaces the domain's delegation.
 func (c *Client) SetNameservers(ctx context.Context, domain string, ns []string) error {
-	return c.api.Do(ctx, http.MethodPut, "domains/"+domain+"/nameservers", map[string][]string{"nameservers": ns}, nil)
+	return c.api.Do(
+		ctx, http.MethodPut, domainPath(domain, "nameservers"), delegation{Nameservers: ns}, nil,
+	)
 }
 
 // Keys returns the DNSSEC keys published for the domain.
 func (c *Client) Keys(ctx context.Context, domain string) ([]Key, error) {
 	var keys []Key
-	if err := c.api.Do(ctx, http.MethodGet, "domains/"+domain+"/dnskeys", nil, &keys); err != nil {
+	if err := c.api.Do(ctx, http.MethodGet, keysPath(domain), nil, &keys); err != nil {
 		return nil, err
 	}
 
@@ -126,10 +140,10 @@ func (c *Client) Keys(ctx context.Context, domain string) ([]Key, error) {
 
 // CreateKey publishes a key.
 func (c *Client) CreateKey(ctx context.Context, domain string, spec KeySpec) error {
-	return c.api.Do(ctx, http.MethodPost, "domains/"+domain+"/dnskeys", spec, nil)
+	return c.api.Do(ctx, http.MethodPost, keysPath(domain), spec, nil)
 }
 
 // DeleteKey withdraws a key.
 func (c *Client) DeleteKey(ctx context.Context, domain string, id int) error {
-	return c.api.Do(ctx, http.MethodDelete, "domains/"+domain+"/dnskeys/"+strconv.Itoa(id), nil, nil)
+	return c.api.Do(ctx, http.MethodDelete, keysPath(domain, strconv.Itoa(id)), nil, nil)
 }
