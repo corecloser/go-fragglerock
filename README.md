@@ -6,6 +6,7 @@ Clients for the vendors Farcloser's infrastructure talks to, one package per ven
 | --- | --- | --- |
 | [`desec`](./desec) | [deSEC](https://desec.io) | a domain and its DNSSEC keys, a zone's record sets, the account's tokens and their policies |
 | [`gandi`](./gandi) | [Gandi](https://www.gandi.net) | a registration, its nameservers and its DNSSEC keys |
+| [`github`](./github) | [GitHub](https://github.com) | a repository's settings and what guards it: its security features, what GitHub Actions may, its rulesets, environments and secrets' names, who has access, its webhooks and deploy keys, and its files |
 
 ```go
 import "go.farcloser.world/fragglerock/desec"
@@ -28,6 +29,7 @@ writer, err := desec.NewWriter(httpClient, desec.DefaultBaseURL, writeToken)
 
 A vendor's refusal is a `*fragglerock.Error`, with the status and what the vendor said;
 `errors.Is` tells one that is `fragglerock.ErrNotFound`, `fragglerock.ErrUnauthorized` or
-`fragglerock.ErrRateLimited`, and a refusal carries the wait the vendor asks for with
-`Retry-After`. Nothing here waits or asks again: that is the caller's, or its
-`*http.Client`'s.
+`fragglerock.ErrRateLimited`, and a refusal carries the wait the vendor asks for. Nothing
+here waits or asks again: that is the caller's, or its `*http.Client`'s. GitHub refuses
+for the rate of the requests with more than one status, and `github.Limited` tells such
+an answer, and its wait, for a client that does wait.

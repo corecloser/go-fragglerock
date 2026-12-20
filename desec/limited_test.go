@@ -74,7 +74,7 @@ func TestARefusalCarriesTheWaitDeSECAsksFor(t *testing.T) {
 				t.Fatalf("%s: err = %v, want a refusal", name, err)
 			}
 
-			if refusal.Status != test.status || refusal.RetryAfter != test.wait ||
+			if refusal.Status != test.status || refusal.RetryAfter != test.wait || refusal.Limited != test.limited ||
 				errors.Is(err, fragglerock.ErrRateLimited) != test.limited {
 				t.Errorf(
 					"%s: status %d, wait %v, rate limited %t; want %d, %v, %t",
