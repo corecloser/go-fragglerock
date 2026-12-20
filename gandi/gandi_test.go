@@ -269,3 +269,62 @@ func TestANameIsOneStepOfThePath(t *testing.T) {
 		}
 	}
 }
+
+// Gandi's answers are read up to 1 MiB.
+const answerCap = 1 << 20
+
+func TestAnAnswerLongerThanIsRead(t *testing.T) {
+	t.Parallel()
+
+	// A list of keys that is valid JSON whole, and no JSON cut at the cap.
+	long := `[{"id":1,"type":"ksk","public_key":"` + strings.Repeat("A", answerCap) + `"}]`
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v5/domain/domains/refused.test/") {
+			w.WriteHeader(http.StatusBadGateway)
+		}
+
+		_, _ = io.WriteString(w, long)
+	}))
+	defer srv.Close()
+
+	reader, err := gandi.NewReader(srv.Client(), srv.URL+"/v5/domain/", "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = reader.Keys(t.Context(), "example.test")
+	if !errors.Is(err, fragglerock.ErrUnexpected) || !strings.Contains(err.Error(), "longer than the 1048576 bytes") {
+		t.Errorf("a success longer than the cap: %v, want ErrUnexpected that says so, with the cap", err)
+	}
+
+	_, err = reader.Keys(t.Context(), "refused.test")
+
+	refusal, is := errors.AsType[*fragglerock.Error](err)
+	if !is || refusal.Status != http.StatusBadGateway || errors.Is(err, fragglerock.ErrUnexpected) ||
+		!strings.HasPrefix(refusal.Message, `[{"id":1`) {
+		t.Errorf("a refusal longer than the cap: %v, want the refusal, with its status and the start of its body", err)
+	}
+}
+
+func TestAnAnswerAsLongAsIsRead(t *testing.T) {
+	t.Parallel()
+
+	head, tail := `[{"id":1,"type":"ksk","public_key":"`, `"}]`
+	whole := head + strings.Repeat("A", answerCap-len(head)-len(tail)) + tail
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, whole)
+	}))
+	defer srv.Close()
+
+	reader, err := gandi.NewReader(srv.Client(), srv.URL+"/v5/domain/", "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	keys, err := reader.Keys(t.Context(), "example.test")
+	if err != nil || len(keys) != 1 || len(keys[0].PublicKey) != answerCap-len(head)-len(tail) {
+		t.Errorf("an answer of exactly the cap: %d keys, %v; want it read whole", len(keys), err)
+	}
+}

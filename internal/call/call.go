@@ -202,8 +202,9 @@ func (a *API) send(
 
 	defer func() { _ = resp.Body.Close() }()
 
-	// The cap keeps a wrong endpoint from streaming for ever.
-	data, err := io.ReadAll(io.LimitReader(resp.Body, a.vendor.Limit))
+	// The cap keeps a wrong endpoint from streaming for ever. One byte past
+	// it tells an answer that is longer from one that is as long.
+	data, err := io.ReadAll(io.LimitReader(resp.Body, a.vendor.Limit+1))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %s %s: reading the answer: %w", a.vendor.Name, method, path, err)
 	}
@@ -223,6 +224,15 @@ func (a *API) send(
 
 	if out == nil {
 		return resp.Header, nil
+	}
+
+	// Said before it is decoded: cut at the cap it is no JSON, and the
+	// decoder's error would speak of its syntax.
+	if int64(len(data)) > a.vendor.Limit {
+		return nil, fmt.Errorf(
+			"%w: %s: %s %s: the answer is longer than the %d bytes read of one",
+			fragglerock.ErrUnexpected, a.vendor.Name, method, path, a.vendor.Limit,
+		)
 	}
 
 	if err := json.Unmarshal(data, out); err != nil {
