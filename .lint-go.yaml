@@ -80,3 +80,9 @@ golangci:
         # method and the path already: a vendor's package returns it as it is.
         ignore-package-globs:
           - go.farcloser.world/fragglerock/internal/*
+      tagliatelle:
+        # A field's JSON name is the vendor's, and the three vendors here
+        # all write snake case.
+        case:
+          rules:
+            json: snake
