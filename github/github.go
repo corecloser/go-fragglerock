@@ -1,5 +1,6 @@
-// Package github is a slice of GitHub's REST API: a repository's settings
-// and what guards it, as its own API returns them.
+// Package github is a slice of GitHub's REST API: the settings of a
+// repository and of an organization and what guards each, an
+// organization's teams, and an account, as its own API returns them.
 //
 // A [Reader] has no method that changes anything at GitHub, so that what
 // only looks is given a token that can only look.

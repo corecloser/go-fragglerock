@@ -54,13 +54,17 @@ func (r *Reader) SelectedActions(ctx context.Context, owner, repo string) (*Sele
 // for an approval before their workflows run: "first_time_contributors_new_to_github",
 // "first_time_contributors" or "all_external_contributors".
 func (r *Reader) ForkApproval(ctx context.Context, owner, repo string) (string, error) {
+	return approvalPolicy(ctx, r, within(owner, repo, "actions", "permissions", "fork-pr-contributor-approval"))
+}
+
+// approvalPolicy reads the policy for the pull requests of forks at a
+// path.
+func approvalPolicy(ctx context.Context, reader *Reader, path []string) (string, error) {
 	type approval struct {
 		ApprovalPolicy string `json:"approval_policy"`
 	}
 
-	got, err := get[approval](
-		ctx, r.reads, within(owner, repo, "actions", "permissions", "fork-pr-contributor-approval"),
-	)
+	got, err := get[approval](ctx, reader.reads, path)
 	if err != nil {
 		return "", err
 	}

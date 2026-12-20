@@ -6,7 +6,7 @@ Clients for the vendors Farcloser's infrastructure talks to, one package per ven
 | --- | --- | --- |
 | [`desec`](./desec) | [deSEC](https://desec.io) | a domain and its DNSSEC keys, a zone's record sets, the account's tokens and their policies |
 | [`gandi`](./gandi) | [Gandi](https://www.gandi.net) | a registration, its nameservers and its DNSSEC keys |
-| [`github`](./github) | [GitHub](https://github.com) | a repository's settings and what guards it: its security features, what GitHub Actions may, its rulesets, environments and secrets' names, who has access, its webhooks and deploy keys, and its files |
+| [`github`](./github) | [GitHub](https://github.com) | a repository's settings and what guards it: its security features, what GitHub Actions may, its rulesets, environments and secrets' names, who has access, its webhooks and deploy keys, and its files; an organization's settings, owners, repositories, teams, apps, tokens and security configurations; an account |
 
 ```go
 import "go.farcloser.world/fragglerock/desec"

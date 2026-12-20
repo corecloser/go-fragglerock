@@ -3,6 +3,7 @@ package github_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"reflect"
 	"testing"
@@ -20,6 +21,15 @@ type read struct {
 	body  string
 	ask   func(ctx context.Context, reader *github.Reader) (any, error)
 	want  any
+}
+
+// everyRead is the reads of a repository with those of an organization,
+// of a team and of an account.
+func everyRead() map[string]read {
+	every := reads()
+	maps.Copy(every, organizationReads())
+
+	return every
 }
 
 func reads() map[string]read {
@@ -478,7 +488,7 @@ func reads() map[string]read {
 func TestEachReadAsksItsPathAndReadsItsAnswer(t *testing.T) {
 	t.Parallel()
 
-	for name, test := range reads() {
+	for name, test := range everyRead() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -521,7 +531,7 @@ func TestEachReadAsksItsPathAndReadsItsAnswer(t *testing.T) {
 func TestEachReadReturnsItsRefusal(t *testing.T) {
 	t.Parallel()
 
-	for name, test := range reads() {
+	for name, test := range everyRead() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
