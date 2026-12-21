@@ -87,6 +87,15 @@ type write struct {
 	want   any
 }
 
+// everyWrite is the writes of what guards a repository and an
+// organization with those of a pull request and of a subscription.
+func everyWrite() map[string]write {
+	every := writes()
+	maps.Copy(every, pullWrites())
+
+	return every
+}
+
 // none is a write that returns an error alone.
 func none(err error) (any, error) { return nil, err }
 
@@ -596,7 +605,7 @@ func same(t *testing.T, got, want string) bool {
 func TestEachWriteSendsItsBodyToItsPath(t *testing.T) {
 	t.Parallel()
 
-	for name, test := range writes() {
+	for name, test := range everyWrite() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -639,7 +648,7 @@ func TestEachWriteSendsItsBodyToItsPath(t *testing.T) {
 func TestEachWriteReturnsItsRefusal(t *testing.T) {
 	t.Parallel()
 
-	for name, test := range writes() {
+	for name, test := range everyWrite() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -684,7 +693,7 @@ func TestEachWriteReturnsItsRefusal(t *testing.T) {
 func TestAWriteThatIsRedirectedIsRefused(t *testing.T) {
 	t.Parallel()
 
-	for name, test := range writes() {
+	for name, test := range everyWrite() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
