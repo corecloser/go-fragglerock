@@ -539,8 +539,7 @@ func TestEachReadReturnsItsRefusal(t *testing.T) {
 	t.Parallel()
 
 	notFound := map[string]any{
-		"/repos/octo/hello/automated-security-fixes": false,
-		"/repos/octo/hello/subscription":             github.Subscription{},
+		"/repos/octo/hello/subscription": github.Subscription{},
 	}
 
 	for name, test := range everyRead() {
@@ -556,9 +555,8 @@ func TestEachReadReturnsItsRefusal(t *testing.T) {
 					test.path: {status: status, body: `{"message":"no"}`},
 				})
 
-				// Security updates are off, and an account has no
-				// subscription, where GitHub answers a 404: that one is no
-				// refusal.
+				// An account has no subscription where GitHub answers a
+				// 404: that one is no refusal.
 				got, err := test.ask(t.Context(), reader)
 				if none, answered := notFound[test.path]; answered && status == http.StatusNotFound {
 					if err != nil || got != none {

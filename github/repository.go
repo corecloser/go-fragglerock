@@ -2,11 +2,8 @@ package github
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
-
-	"go.farcloser.world/fragglerock"
 )
 
 // Repository is a repository's settings.
@@ -87,32 +84,28 @@ func (r *Reader) VulnerabilityAlerts(ctx context.Context, owner, repo string) (b
 }
 
 // AutomatedSecurityFixes reports whether Dependabot security updates are
-// on for the repository. GitHub answers a repository where they cannot be,
-// its alerts being off, as it does one the token may not see: both read as
-// off.
+// on for the repository. GitHub says on or off of a repository whose
+// Dependabot is on, and answers a 404 for one where it is not, as it does
+// for one the token may not see: that is an error that matches
+// fragglerock.ErrNotFound, and which of the two it is GitHub does not say.
 func (r *Reader) AutomatedSecurityFixes(ctx context.Context, owner, repo string) (bool, error) {
-	return enabled(ctx, r, within(owner, repo, "automated-security-fixes"), true)
+	return enabled(ctx, r, within(owner, repo, "automated-security-fixes"))
 }
 
 // PrivateVulnerabilityReporting reports whether a vulnerability can be
 // reported to the repository in private.
 func (r *Reader) PrivateVulnerabilityReporting(ctx context.Context, owner, repo string) (bool, error) {
-	return enabled(ctx, r, within(owner, repo, "private-vulnerability-reporting"), false)
+	return enabled(ctx, r, within(owner, repo, "private-vulnerability-reporting"))
 }
 
 // enabled reads a setting GitHub gives as an object that says whether it
-// is enabled. A setting GitHub answers with a 404 where it is off reads as
-// off when absent says so.
-func enabled(ctx context.Context, reader *Reader, path []string, absent bool) (bool, error) {
+// is enabled.
+func enabled(ctx context.Context, reader *Reader, path []string) (bool, error) {
 	type setting struct {
 		Enabled bool `json:"enabled"`
 	}
 
 	got, err := get[setting](ctx, reader.reads, path)
-	if absent && errors.Is(err, fragglerock.ErrNotFound) {
-		return false, nil
-	}
-
 	if err != nil {
 		return false, err
 	}
