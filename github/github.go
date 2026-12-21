@@ -1,9 +1,13 @@
 // Package github is a slice of GitHub's REST API: the settings of a
 // repository and of an organization and what guards each, an
-// organization's teams, and an account, as its own API returns them.
+// organization's teams, and an account, as its own API returns them; and
+// the writes that change those settings.
 //
-// A [Reader] has no method that changes anything at GitHub, so that what
-// only looks is given a token that can only look.
+// What reads and what writes are apart, each made with a token of its own:
+// a [Reader] has no method that changes anything at GitHub, so that what
+// only looks is given a token that can only look; a [Writer] has none that
+// reads, and returns of GitHub's answers only what a write made. Neither
+// converts to the other.
 //
 // The base URL is https. A token goes to that URL's host and to no other,
 // a host a redirect leads to included, and never in cleartext. The HTTP
@@ -26,6 +30,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -176,18 +181,67 @@ func limitedBy(resp *http.Response, body func() []byte) (time.Duration, bool) {
 	return max(time.Until(time.Unix(seconds, 0)), 0), true
 }
 
-// message is the message of one of GitHub's refusals, and "" for a body
-// that is not one.
+// message is what one of GitHub's refusals says, and "" for a body that is
+// not one: its message, and after it what each of its errors says, which
+// is where GitHub says why a write was not valid.
 func message(body []byte) string {
 	var refusal struct {
-		Message string `json:"message"`
+		Message string          `json:"message"`
+		Errors  json.RawMessage `json:"errors"`
 	}
 
 	if err := json.Unmarshal(body, &refusal); err != nil {
 		return ""
 	}
 
-	return refusal.Message
+	said := []string{}
+	if refusal.Message != "" {
+		said = append(said, refusal.Message)
+	}
+
+	// GitHub gives its errors as a list, of objects or of sentences, and
+	// here and there as one sentence.
+	var each []json.RawMessage
+	if err := json.Unmarshal(refusal.Errors, &each); err != nil {
+		each = []json.RawMessage{refusal.Errors}
+	}
+
+	for _, one := range each {
+		if why := reason(one); why != "" {
+			said = append(said, why)
+		}
+	}
+
+	return strings.Join(said, ": ")
+}
+
+// reason is what one of a refusal's errors says: the sentence it is, or
+// its message, or else what it names, a resource, a field and a code.
+func reason(one json.RawMessage) string {
+	var sentence string
+	if err := json.Unmarshal(one, &sentence); err == nil {
+		return sentence
+	}
+
+	var named struct {
+		Message  string `json:"message"`
+		Resource string `json:"resource"`
+		Field    string `json:"field"`
+		Code     string `json:"code"`
+	}
+
+	if err := json.Unmarshal(one, &named); err != nil {
+		return ""
+	}
+
+	if named.Message != "" {
+		return named.Message
+	}
+
+	return strings.Join(slices.DeleteFunc(
+		[]string{named.Resource, named.Field, named.Code},
+		func(part string) bool { return part == "" },
+	), " ")
 }
 
 // errNoList is the error of a page that is an object with no list in it.
@@ -288,6 +342,72 @@ func NewReader(httpClient *http.Client, baseURL, token string) (*Reader, error) 
 	}
 
 	return &Reader{reads: api}, nil
+}
+
+// ErrEnforced is the error of a write GitHub refuses because the setting
+// is not the repository's to change: a code security configuration that
+// its organization enforces has it. GitHub answers such a write with a 422
+// that says so in words, and the refusal is in the error's chain. What
+// changes the setting is the configuration, in the organization.
+var ErrEnforced = errors.New("the setting is held by an enforced code security configuration")
+
+// enforced is how GitHub words the refusal ErrEnforced names.
+const enforced = "enforced security configuration"
+
+// Writer changes what a token may change at GitHub: the settings of a
+// repository and of an organization, and what guards each.
+//
+// A write is sent as it is given, and nothing is read first: what a write
+// replaces whole, a ruleset or an environment, becomes what it is given.
+// Nothing here keeps the HTTP client from sending a request again, and a
+// creation it sends twice may be made twice: a caller for whom that
+// matters gives a client that sends no POST a second time.
+type Writer struct {
+	writes *call.API
+}
+
+// NewWriter returns what writes to GitHub with the token.
+func NewWriter(httpClient *http.Client, baseURL, token string) (*Writer, error) {
+	api, err := connect(httpClient, baseURL, token)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Writer{writes: api}, nil
+}
+
+// write makes a request that changes something, and decodes into out what
+// GitHub answers when out is not nil.
+func (w *Writer) write(ctx context.Context, method string, path []string, body, out any) error {
+	err := w.writes.Do(ctx, method, path, body, out)
+
+	refusal, refused := errors.AsType[*fragglerock.Error](err)
+	if refused && refusal.Status == http.StatusUnprocessableEntity && strings.Contains(refusal.Message, enforced) {
+		return fmt.Errorf("%w: %w", ErrEnforced, err)
+	}
+
+	return err
+}
+
+// toggle turns on, with a PUT, or off, with a DELETE, what GitHub has at
+// a path for as long as it is on.
+func (w *Writer) toggle(ctx context.Context, path []string, on bool) error {
+	method := http.MethodDelete
+	if on {
+		method = http.MethodPut
+	}
+
+	return w.write(ctx, method, path, nil, nil)
+}
+
+// listed is a list as a write sends it: one that is nil is sent as an
+// empty list, where JSON's null is another thing to GitHub.
+func listed[T any](items []T) []T {
+	if items == nil {
+		return []T{}
+	}
+
+	return items
 }
 
 // get reads one object.

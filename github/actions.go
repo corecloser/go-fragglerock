@@ -1,13 +1,20 @@
 package github
 
-import "context"
+import (
+	"context"
+	"net/http"
+)
 
 // ActionsPermissions is whether GitHub Actions runs in a repository, and
-// which actions may: "all", "local_only" or "selected".
+// which actions may: "all", "local_only" or "selected". A write sends
+// no AllowedActions that is "".
 type ActionsPermissions struct {
-	Enabled            bool   `json:"enabled"`
-	AllowedActions     string `json:"allowed_actions"`
-	SHAPinningRequired bool   `json:"sha_pinning_required"`
+	Enabled        bool   `json:"enabled"`
+	AllowedActions string `json:"allowed_actions,omitzero"`
+	// SHAPinningRequired is whether an action is to be named by the commit
+	// it is at. It is nil when GitHub does not say, and a write leaves the
+	// setting as it is when it is nil.
+	SHAPinningRequired *bool `json:"sha_pinning_required,omitzero"`
 }
 
 // WorkflowPermissions is what a workflow's token may by default, "read" or
@@ -102,4 +109,58 @@ type Secret struct {
 // Secrets returns the repository's secrets for GitHub Actions.
 func (r *Reader) Secrets(ctx context.Context, owner, repo string) ([]Secret, error) {
 	return list[Secret](ctx, r.reads, within(owner, repo, "actions", "secrets"), nil, "secrets")
+}
+
+// SetActionsPermissions sets whether GitHub Actions runs in the
+// repository, and which actions may.
+func (w *Writer) SetActionsPermissions(ctx context.Context, owner, repo string, permissions ActionsPermissions) error {
+	return w.write(ctx, http.MethodPut, within(owner, repo, "actions", "permissions"), permissions, nil)
+}
+
+// SetWorkflowPermissions sets what a workflow's token may by default in
+// the repository.
+func (w *Writer) SetWorkflowPermissions(
+	ctx context.Context, owner, repo string, permissions WorkflowPermissions,
+) error {
+	return w.write(ctx, http.MethodPut, within(owner, repo, "actions", "permissions", "workflow"), permissions, nil)
+}
+
+// SetSelectedActions sets which actions may run in the repository, whose
+// allowed actions are "selected": GitHub refuses it of any other.
+func (w *Writer) SetSelectedActions(ctx context.Context, owner, repo string, selected SelectedActions) error {
+	selected.PatternsAllowed = listed(selected.PatternsAllowed)
+
+	return w.write(
+		ctx, http.MethodPut, within(owner, repo, "actions", "permissions", "selected-actions"), selected, nil,
+	)
+}
+
+// SetForkApproval sets whose pull requests from a fork wait for an
+// approval before their workflows run: "first_time_contributors_new_to_github",
+// "first_time_contributors" or "all_external_contributors".
+func (w *Writer) SetForkApproval(ctx context.Context, owner, repo, policy string) error {
+	return w.write(
+		ctx, http.MethodPut,
+		within(owner, repo, "actions", "permissions", "fork-pr-contributor-approval"),
+		map[string]string{"approval_policy": policy}, nil,
+	)
+}
+
+// SetActionsAccess sets who outside the repository may use its workflows
+// and actions: "none", "user", "organization" or "enterprise". GitHub
+// has the setting for a private repository only.
+func (w *Writer) SetActionsAccess(ctx context.Context, owner, repo, level string) error {
+	return w.write(
+		ctx, http.MethodPut, within(owner, repo, "actions", "permissions", "access"),
+		map[string]string{"access_level": level}, nil,
+	)
+}
+
+// SetCodeScanningDefaultSetup sets the state of code scanning's default
+// setup: "configured" or "not-configured". GitHub takes the change and
+// applies it after it has answered.
+func (w *Writer) SetCodeScanningDefaultSetup(ctx context.Context, owner, repo, state string) error {
+	return w.write(
+		ctx, http.MethodPatch, within(owner, repo, "code-scanning", "default-setup"), DefaultSetup{State: state}, nil,
+	)
 }

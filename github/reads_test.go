@@ -209,7 +209,7 @@ func reads() map[string]read {
 			ask: func(ctx context.Context, reader *github.Reader) (any, error) {
 				return reader.ActionsPermissions(ctx, "octo", "hello")
 			},
-			want: &github.ActionsPermissions{Enabled: true, AllowedActions: "selected", SHAPinningRequired: true},
+			want: &github.ActionsPermissions{Enabled: true, AllowedActions: "selected", SHAPinningRequired: new(true)},
 		},
 		"what a workflow's token may": {
 			path: "/repos/octo/hello/actions/permissions/workflow",
@@ -308,17 +308,23 @@ func reads() map[string]read {
 			want: &github.Ruleset{
 				ID: 42, Name: "main", Target: "branch", Enforcement: "active",
 				BypassActors: &[]github.BypassActor{
-					{ActorID: 5, ActorType: "RepositoryRole", BypassMode: "always"},
+					{ActorID: new(int64(5)), ActorType: "RepositoryRole", BypassMode: "always"},
 					{ActorType: "OrganizationAdmin", BypassMode: "pull_request"},
+				},
+				Conditions: &github.RulesetConditions{
+					RefName: github.RefNames{Include: []string{"~DEFAULT_BRANCH"}, Exclude: []string{}},
 				},
 				Rules: []github.Rule{
 					{Type: "deletion"},
 					{Type: "pull_request", Parameters: &github.RuleParameters{
 						RequiredApprovingReviewCount: new(0), DismissStaleReviewsOnPush: new(false),
-						AllowedMergeMethods: []string{"merge", "squash"},
+						RequireCodeOwnerReview: new(true), AllowedMergeMethods: []string{"merge", "squash"},
 					}},
 					{Type: "required_status_checks", Parameters: &github.RuleParameters{
-						RequiredStatusChecks: []github.StatusCheck{{Context: "lint"}, {Context: "test"}},
+						StrictRequiredStatusChecksPolicy: new(true),
+						RequiredStatusChecks: []github.StatusCheck{
+							{Context: "lint", IntegrationID: new(int64(15368))}, {Context: "test"},
+						},
 					}},
 				},
 			},

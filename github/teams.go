@@ -1,6 +1,9 @@
 package github
 
-import "context"
+import (
+	"context"
+	"net/http"
+)
 
 // Team is a team of an organization.
 type Team struct {
@@ -32,4 +35,14 @@ func (r *Reader) TeamMembers(ctx context.Context, org, team string) ([]User, err
 // has access to.
 func (r *Reader) TeamRepositories(ctx context.Context, org, team string) ([]TeamRepository, error) {
 	return list[TeamRepository](ctx, r.reads, beneath(org, "teams", team, "repos"), nil, "")
+}
+
+// SetTeamRepository gives the team a permission on the repository, or
+// changes the one it has: "pull", "triage", "push", "maintain", "admin",
+// or the name of a role of the organization's own.
+func (w *Writer) SetTeamRepository(ctx context.Context, org, team, owner, repo, permission string) error {
+	return w.write(
+		ctx, http.MethodPut, beneath(org, "teams", team, "repos", owner, repo),
+		map[string]string{"permission": permission}, nil,
+	)
 }

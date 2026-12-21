@@ -119,7 +119,7 @@ func organizationReads() map[string]read {
 				return reader.OrganizationActionsPermissions(ctx, "octo")
 			},
 			want: &github.OrganizationActionsPermissions{
-				EnabledRepositories: "selected", AllowedActions: "selected", SHAPinningRequired: true,
+				EnabledRepositories: "selected", AllowedActions: "selected", SHAPinningRequired: new(true),
 			},
 		},
 		"what a workflow's token may in an organization": {

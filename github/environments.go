@@ -1,6 +1,10 @@
 package github
 
-import "context"
+import (
+	"context"
+	"net/http"
+	"strconv"
+)
 
 // Environment is a deployment environment of a repository, and what
 // guards a deployment to it.
@@ -73,5 +77,72 @@ func (r *Reader) DeploymentBranchPolicies(
 	return list[BranchPolicy](
 		ctx, r.reads,
 		within(owner, repo, "environments", environment, "deployment-branch-policies"), nil, "branch_policies",
+	)
+}
+
+// EnvironmentSettings is what guards an environment, as it is written:
+// all of it, which a write makes the environment's.
+type EnvironmentSettings struct {
+	// WaitTimer is the minutes a deployment waits before it runs.
+	WaitTimer         int  `json:"wait_timer"`
+	PreventSelfReview bool `json:"prevent_self_review"`
+	// Reviewers is who may approve a deployment: none leaves the
+	// environment with no required reviewer.
+	Reviewers []RequiredReviewer `json:"reviewers"`
+	// CanAdminsBypass is left as it is when nil.
+	CanAdminsBypass *bool `json:"can_admins_bypass,omitzero"`
+	// DeploymentBranchPolicy is nil for an environment any branch may
+	// deploy to.
+	DeploymentBranchPolicy *DeploymentBranchPolicy `json:"deployment_branch_policy"`
+}
+
+// RequiredReviewer is one who may approve a deployment, as it is written:
+// a "User" or a "Team", by its number.
+type RequiredReviewer struct {
+	Type string `json:"type"`
+	ID   int64  `json:"id"`
+}
+
+// SetEnvironment makes the settings the environment's, and makes the
+// environment when the repository has none of that name.
+func (w *Writer) SetEnvironment(
+	ctx context.Context, owner, repo, environment string, settings EnvironmentSettings,
+) error {
+	settings.Reviewers = listed(settings.Reviewers)
+
+	return w.write(ctx, http.MethodPut, within(owner, repo, "environments", environment), settings, nil)
+}
+
+// CreateDeploymentBranchPolicy adds a pattern of the branches, or of the
+// tags when kind is "tag", that may deploy to the environment, and returns
+// it with its ID. kind is "branch" or "tag".
+//
+// GitHub answers a pattern the environment has already with a 303: nothing
+// is made, and the error is a fragglerock.Error of that status.
+func (w *Writer) CreateDeploymentBranchPolicy(
+	ctx context.Context, owner, repo, environment, pattern, kind string,
+) (*BranchPolicy, error) {
+	var made BranchPolicy
+
+	err := w.write(
+		ctx, http.MethodPost, within(owner, repo, "environments", environment, "deployment-branch-policies"),
+		map[string]string{"name": pattern, "type": kind}, &made,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return &made, nil
+}
+
+// DeleteDeploymentBranchPolicy removes one pattern of what may deploy to
+// the environment.
+func (w *Writer) DeleteDeploymentBranchPolicy(
+	ctx context.Context, owner, repo, environment string, id int64,
+) error {
+	return w.write(
+		ctx, http.MethodDelete,
+		within(owner, repo, "environments", environment, "deployment-branch-policies", strconv.FormatInt(id, 10)),
+		nil, nil,
 	)
 }

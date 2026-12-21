@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 
 	"go.farcloser.world/fragglerock"
@@ -59,10 +60,11 @@ type Permissions struct {
 }
 
 // SecurityAndAnalysis is the state of a repository's security features.
-// One that GitHub does not report for the repository is nil.
+// One that GitHub does not report for the repository is nil, and one that
+// is nil in a [RepositoryChange] is left as it is.
 type SecurityAndAnalysis struct {
-	SecretScanning               *Feature `json:"secret_scanning"`
-	SecretScanningPushProtection *Feature `json:"secret_scanning_push_protection"`
+	SecretScanning               *Feature `json:"secret_scanning,omitzero"`
+	SecretScanningPushProtection *Feature `json:"secret_scanning_push_protection,omitzero"`
 }
 
 // Feature is the state of one security feature: "enabled" or "disabled".
@@ -168,4 +170,73 @@ func (r *Reader) OpenIssues(ctx context.Context, owner, repo, creator string) ([
 	}
 
 	return list[Issue](ctx, r.reads, within(owner, repo, "issues"), query, "")
+}
+
+// RepositoryChange is the settings of a repository to change: each one
+// that is not nil is set to what it points to, and every other is left as
+// it is.
+type RepositoryChange struct {
+	Description *string `json:"description,omitzero"`
+	Homepage    *string `json:"homepage,omitzero"`
+
+	HasIssues                *bool `json:"has_issues,omitzero"`
+	HasWiki                  *bool `json:"has_wiki,omitzero"`
+	HasProjects              *bool `json:"has_projects,omitzero"`
+	HasDiscussions           *bool `json:"has_discussions,omitzero"`
+	AllowForking             *bool `json:"allow_forking,omitzero"`
+	WebCommitSignoffRequired *bool `json:"web_commit_signoff_required,omitzero"`
+
+	AllowMergeCommit         *bool   `json:"allow_merge_commit,omitzero"`
+	AllowSquashMerge         *bool   `json:"allow_squash_merge,omitzero"`
+	AllowRebaseMerge         *bool   `json:"allow_rebase_merge,omitzero"`
+	AllowAutoMerge           *bool   `json:"allow_auto_merge,omitzero"`
+	AllowUpdateBranch        *bool   `json:"allow_update_branch,omitzero"`
+	DeleteBranchOnMerge      *bool   `json:"delete_branch_on_merge,omitzero"`
+	SquashMergeCommitTitle   *string `json:"squash_merge_commit_title,omitzero"`
+	SquashMergeCommitMessage *string `json:"squash_merge_commit_message,omitzero"`
+
+	SecurityAndAnalysis *SecurityAndAnalysis `json:"security_and_analysis,omitzero"`
+}
+
+// UpdateRepository changes the settings the change names, and no other.
+// The error of a security feature that an enforced configuration of the
+// organization holds matches [ErrEnforced].
+func (w *Writer) UpdateRepository(ctx context.Context, owner, repo string, change RepositoryChange) error {
+	return w.write(ctx, http.MethodPatch, within(owner, repo), change, nil)
+}
+
+// RenameBranch gives a branch another name. GitHub then points the
+// repository's default at it when the branch was the default, and the open
+// pull requests that were for it.
+func (w *Writer) RenameBranch(ctx context.Context, owner, repo, branch, name string) error {
+	path := append(within(owner, repo, "branches"), steps(branch)...)
+
+	return w.write(ctx, http.MethodPost, append(path, "rename"), map[string]string{"new_name": name}, nil)
+}
+
+// SetVulnerabilityAlerts turns Dependabot alerts on or off for the
+// repository.
+func (w *Writer) SetVulnerabilityAlerts(ctx context.Context, owner, repo string, on bool) error {
+	return w.toggle(ctx, within(owner, repo, "vulnerability-alerts"), on)
+}
+
+// SetAutomatedSecurityFixes turns Dependabot security updates on or off
+// for the repository. The error of a repository whose organization
+// enforces them matches [ErrEnforced].
+func (w *Writer) SetAutomatedSecurityFixes(ctx context.Context, owner, repo string, on bool) error {
+	return w.toggle(ctx, within(owner, repo, "automated-security-fixes"), on)
+}
+
+// SetPrivateVulnerabilityReporting turns private vulnerability reporting
+// on or off for the repository.
+func (w *Writer) SetPrivateVulnerabilityReporting(ctx context.Context, owner, repo string, on bool) error {
+	return w.toggle(ctx, within(owner, repo, "private-vulnerability-reporting"), on)
+}
+
+// ReplaceTopics makes names the repository's topics, all of them: none
+// leaves it with no topic.
+func (w *Writer) ReplaceTopics(ctx context.Context, owner, repo string, names []string) error {
+	return w.write(
+		ctx, http.MethodPut, within(owner, repo, "topics"), map[string][]string{"names": listed(names)}, nil,
+	)
 }
