@@ -50,7 +50,8 @@ type API struct {
 // The token is a credential of xhttp's for the base URL's host: it goes to
 // that host, over https, and with no request a redirect leads elsewhere.
 // The client is the caller's and is left as it is: the API has a copy of
-// it, on the same transport.
+// it, on the same transport, that follows a redirect as the caller's does
+// but one that would turn a write into a read.
 func New(vendor Vendor, client *http.Client, baseURL, token string) (*API, error) {
 	if client == nil {
 		return nil, fmt.Errorf("%w: %s: no HTTP client", fragglerock.ErrInvalid, vendor.Name)
@@ -90,12 +91,46 @@ func New(vendor Vendor, client *http.Client, baseURL, token string) (*API, error
 
 	authorized := *client
 	authorized.Transport = xhttp.Authorize(transport, credential)
+	authorized.CheckRedirect = redirects(client.CheckRedirect)
 
 	return &API{
 		vendor: vendor,
 		client: &authorized,
 		base:   strings.TrimSuffix(base.String(), "/") + "/",
 	}, nil
+}
+
+// maxRedirects is how many requests net/http makes of one that is
+// redirected, for a client with no policy of its own.
+const maxRedirects = 10
+
+// errRedirects is net/http's own error, which it keeps to itself.
+var errRedirects = errors.New("stopped after 10 redirects")
+
+// redirects is the client's policy for a redirect, kept, but for the
+// redirect that would ask with another method than the request's.
+//
+// net/http follows a 301, a 302 and a 303 with a GET, whatever was asked:
+// a write would be answered by a read of somewhere else, and that read's
+// success taken for the write's. Not followed, the redirect is the answer,
+// and an error that does not say whether the write was made.
+func redirects(policy func(req *http.Request, via []*http.Request) error) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if req.Method != via[0].Method {
+			return http.ErrUseLastResponse
+		}
+
+		if policy != nil {
+			return policy(req, via)
+		}
+
+		// What net/http does of a client with no policy.
+		if len(via) >= maxRedirects {
+			return errRedirects
+		}
+
+		return nil
+	}
 }
 
 // Do makes the request and decodes its answer into out. The path is its
