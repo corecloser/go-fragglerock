@@ -5,6 +5,7 @@ package call
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"go.farcloser.world/xhttp"
 	"go.farcloser.world/xhttp/retry"
@@ -34,6 +36,20 @@ type Vendor struct {
 	Limit int64
 	// Slash says that every path of the API ends with a slash.
 	Slash bool
+	// Accept is the media type a request asks for, when it is not
+	// application/json: the answer is JSON all the same.
+	Accept string
+	// Header is what every request carries beside its own.
+	Header http.Header
+	// Limited reports whether a refusal is for the rate of the requests,
+	// and the wait the vendor asks for with it, at a vendor whose answer
+	// says more of it than a 429 and a Retry-After. It is asked of a
+	// refusal only, with as much of its body as was read.
+	Limited func(resp *http.Response, body []byte) (wait time.Duration, limited bool)
+	// Message reads what the vendor said from a refusal's body, at a
+	// vendor whose refusals have a message of their own; "" when the body
+	// has none.
+	Message func(body []byte) string
 }
 
 // API is one vendor's API under one token.
@@ -169,30 +185,9 @@ func (a *API) send(
 		target += "?" + query.Encode()
 	}
 
-	var payload io.Reader
-
-	if body != nil {
-		encoded, encodeErr := json.Marshal(body)
-		if encodeErr != nil {
-			return nil, fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrInvalid, a.vendor.Name, method, path, encodeErr)
-		}
-
-		payload = bytes.NewReader(encoded)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, method, target, payload)
+	req, err := a.request(ctx, method, path, target, body, once)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrInvalid, a.vendor.Name, method, path, err)
-	}
-
-	if once {
-		req.GetBody = nil
-	}
-
-	req.Header.Set("Accept", "application/json")
-
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		return nil, err
 	}
 
 	resp, err := a.client.Do(req)
@@ -210,16 +205,7 @@ func (a *API) send(
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		wait, _ := retry.After(resp.Header)
-
-		return nil, &fragglerock.Error{
-			Vendor:     a.vendor.Name,
-			Method:     method,
-			Path:       path,
-			Status:     resp.StatusCode,
-			Message:    string(bytes.TrimSpace(data[:min(len(data), messageLimit)])),
-			RetryAfter: wait,
-		}
+		return nil, a.refusal(method, path, resp, data)
 	}
 
 	if out == nil {
@@ -240,4 +226,72 @@ func (a *API) send(
 	}
 
 	return resp.Header, nil
+}
+
+// refusal is the error of an answer that is no success, with as much of
+// its body as was read.
+func (a *API) refusal(method, path string, resp *http.Response, body []byte) *fragglerock.Error {
+	refused := &fragglerock.Error{
+		Vendor: a.vendor.Name,
+		Method: method,
+		Path:   path,
+		Status: resp.StatusCode,
+	}
+
+	refused.RetryAfter, _ = retry.After(resp.Header)
+	refused.Limited = resp.StatusCode == http.StatusTooManyRequests
+
+	if a.vendor.Limited != nil {
+		if wait, limited := a.vendor.Limited(resp, body); limited {
+			refused.RetryAfter, refused.Limited = wait, true
+		}
+	}
+
+	if a.vendor.Message != nil {
+		refused.Message = a.vendor.Message(body)
+	}
+
+	if refused.Message == "" {
+		refused.Message = string(body)
+	}
+
+	refused.Message = strings.TrimSpace(refused.Message[:min(len(refused.Message), messageLimit)])
+
+	return refused
+}
+
+// request is the request for the target, with the body as JSON when there
+// is one.
+func (a *API) request(ctx context.Context, method, path, target string, body any, once bool) (*http.Request, error) {
+	var payload io.Reader
+
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrInvalid, a.vendor.Name, method, path, err)
+		}
+
+		payload = bytes.NewReader(encoded)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, target, payload)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %s %s: %w", fragglerock.ErrInvalid, a.vendor.Name, method, path, err)
+	}
+
+	if once {
+		req.GetBody = nil
+	}
+
+	for name, values := range a.vendor.Header {
+		req.Header[name] = append([]string(nil), values...)
+	}
+
+	req.Header.Set("Accept", cmp.Or(a.vendor.Accept, "application/json"))
+
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	return req, nil
 }

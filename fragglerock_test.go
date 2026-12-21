@@ -35,6 +35,28 @@ func TestWhatARefusalMatches(t *testing.T) {
 	}
 }
 
+// A refusal for the rate of the requests is that and nothing else,
+// whatever its status: GitHub gives it a 403, which is no refusal of the
+// token.
+func TestARefusalForTheRateIsNoOther(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []int{
+		http.StatusForbidden, http.StatusTooManyRequests, http.StatusNotFound, http.StatusUnauthorized,
+	} {
+		err := fmt.Errorf("reading the repository: %w", &fragglerock.Error{Status: status, Limited: true})
+
+		for _, sentinel := range []error{
+			fragglerock.ErrInvalid, fragglerock.ErrNotFound, fragglerock.ErrUnauthorized, fragglerock.ErrUnexpected,
+			fragglerock.ErrRateLimited,
+		} {
+			if got := errors.Is(err, sentinel); got != errors.Is(sentinel, fragglerock.ErrRateLimited) {
+				t.Errorf("a %d for the rate matches %q: %t", status, sentinel, got)
+			}
+		}
+	}
+}
+
 func TestHowARefusalReads(t *testing.T) {
 	t.Parallel()
 

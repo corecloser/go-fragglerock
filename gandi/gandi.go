@@ -61,14 +61,14 @@ type Key struct {
 	ID        int    `json:"id"`
 	Algorithm int    `json:"algorithm"`
 	Type      string `json:"type"`
-	PublicKey string `json:"public_key"` //nolint:tagliatelle // the API spells it public_key
+	PublicKey string `json:"public_key"`
 }
 
 // KeySpec is what creating a key takes.
 type KeySpec struct {
 	Algorithm int    `json:"algorithm"`
 	Type      string `json:"type"`
-	PublicKey string `json:"public_key"` //nolint:tagliatelle // the API spells it public_key
+	PublicKey string `json:"public_key"`
 }
 
 // Matches reports whether the published key is the one specified.
@@ -85,7 +85,7 @@ type Domain struct {
 	// among them when the transfer lock is on.
 	Status []string `json:"status"`
 	// CanTLDLock is whether the top-level domain offers a transfer lock.
-	CanTLDLock *bool     `json:"can_tld_lock"` //nolint:tagliatelle // the API spells it can_tld_lock
+	CanTLDLock *bool     `json:"can_tld_lock"`
 	AutoRenew  AutoRenew `json:"autorenew"`
 	Dates      Dates     `json:"dates"`
 }
@@ -97,7 +97,7 @@ type AutoRenew struct {
 
 // Dates is when the registration ends at the registry.
 type Dates struct {
-	RegistryEndsAt *time.Time `json:"registry_ends_at"` //nolint:tagliatelle // the API spells it registry_ends_at
+	RegistryEndsAt *time.Time `json:"registry_ends_at"`
 }
 
 // connect returns Gandi's API under a token.

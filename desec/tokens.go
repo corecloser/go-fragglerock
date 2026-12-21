@@ -27,23 +27,23 @@ type Admin struct {
 type Token struct {
 	ID               string `json:"id"`
 	Name             string `json:"name"`
-	PermCreateDomain bool   `json:"perm_create_domain"` //nolint:tagliatelle // the API's spelling
-	PermDeleteDomain bool   `json:"perm_delete_domain"` //nolint:tagliatelle // the API's spelling
-	PermManageTokens bool   `json:"perm_manage_tokens"` //nolint:tagliatelle // the API's spelling
-	AutoPolicy       bool   `json:"auto_policy"`        //nolint:tagliatelle // the API's spelling
+	PermCreateDomain bool   `json:"perm_create_domain"`
+	PermDeleteDomain bool   `json:"perm_delete_domain"`
+	PermManageTokens bool   `json:"perm_manage_tokens"`
+	AutoPolicy       bool   `json:"auto_policy"`
 	// IsValid is false once the token's maximum age or unused period has
 	// passed; nil when the answer does not say.
-	IsValid *bool  `json:"is_valid"` //nolint:tagliatelle // the API's spelling
+	IsValid *bool  `json:"is_valid"`
 	Secret  string `json:"token"`
 }
 
 // TokenSpec is the rights a token is created with, or set to.
 type TokenSpec struct {
 	Name             string `json:"name,omitempty"`
-	PermCreateDomain bool   `json:"perm_create_domain"` //nolint:tagliatelle // the API's spelling
-	PermDeleteDomain bool   `json:"perm_delete_domain"` //nolint:tagliatelle // the API's spelling
-	PermManageTokens bool   `json:"perm_manage_tokens"` //nolint:tagliatelle // the API's spelling
-	AutoPolicy       bool   `json:"auto_policy"`        //nolint:tagliatelle // the API's spelling
+	PermCreateDomain bool   `json:"perm_create_domain"`
+	PermDeleteDomain bool   `json:"perm_delete_domain"`
+	PermManageTokens bool   `json:"perm_manage_tokens"`
+	AutoPolicy       bool   `json:"auto_policy"`
 }
 
 // Policy is one write policy of a token. Domain, Subname and Type say what
@@ -57,7 +57,7 @@ type Policy struct {
 	Domain    *string `json:"domain"`
 	Subname   *string `json:"subname"`
 	Type      *string `json:"type"`
-	PermWrite bool    `json:"perm_write"` //nolint:tagliatelle // the API's spelling
+	PermWrite bool    `json:"perm_write"`
 }
 
 // IsDefault reports whether the policy is the token's default one.
