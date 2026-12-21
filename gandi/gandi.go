@@ -11,6 +11,12 @@
 // other, a host a redirect leads to included, and never in cleartext. The
 // HTTP client supplies the retries and the rate limiting, and is left as it
 // is.
+//
+// A redirect is followed as the HTTP client follows one, but the 301, 302
+// or 303 that answers a write: followed, it is a read of somewhere else.
+// It is the write's error, a [fragglerock.Error] of that status, which
+// does not say whether the vendor made the write: a 303 may answer one
+// that was made.
 package gandi
 
 import (
