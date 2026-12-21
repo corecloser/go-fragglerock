@@ -6,7 +6,7 @@ Clients for the vendors Farcloser's infrastructure talks to, one package per ven
 | --- | --- | --- |
 | [`desec`](./desec) | [deSEC](https://desec.io) | a domain and its DNSSEC keys, a zone's record sets, the account's tokens and their policies |
 | [`gandi`](./gandi) | [Gandi](https://www.gandi.net) | a registration, its nameservers and its DNSSEC keys |
-| [`github`](./github) | [GitHub](https://github.com) | a repository's settings and what guards it: its security features, what GitHub Actions may, its rulesets, environments and secrets' names, who has access, its webhooks and deploy keys, and its files; an organization's settings, owners, repositories, teams, apps, tokens and security configurations; an account |
+| [`github`](./github) | [GitHub](https://github.com) | a repository's settings and what guards it: its security features, what GitHub Actions may, its rulesets, environments and secrets' names, who has access, its webhooks and deploy keys, and its files; an organization's settings, owners, repositories, teams, apps, tokens and security configurations; an account. Its `Writer` changes a repository's settings, security features, topics, rulesets and environments, what GitHub Actions may, a team's permission on a repository, and an organization's settings for GitHub Actions and its security configurations |
 
 ```go
 import "go.farcloser.world/fragglerock/desec"
@@ -33,3 +33,6 @@ A vendor's refusal is a `*fragglerock.Error`, with the status and what the vendo
 here waits or asks again: that is the caller's, or its `*http.Client`'s. GitHub refuses
 for the rate of the requests with more than one status, and `github.Limited` tells such
 an answer, and its wait, for a client that does wait.
+
+A write that a vendor answers with a 301, a 302 or a 303 is refused, with that status:
+`net/http` would follow it with a GET, and report the read's success as the write's.

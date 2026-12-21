@@ -2,7 +2,9 @@ package github
 
 import (
 	"context"
+	"net/http"
 	"net/url"
+	"strconv"
 )
 
 // Organization is an organization's settings.
@@ -63,11 +65,14 @@ func (r *Reader) OrganizationRepositories(ctx context.Context, org string) ([]Re
 
 // OrganizationActionsPermissions is in which of an organization's
 // repositories GitHub Actions runs, "all", "none" or "selected", and
-// which actions may: "all", "local_only" or "selected".
+// which actions may: "all", "local_only" or "selected". A write sends
+// no AllowedActions that is "".
 type OrganizationActionsPermissions struct {
 	EnabledRepositories string `json:"enabled_repositories"`
-	AllowedActions      string `json:"allowed_actions"`
-	SHAPinningRequired  bool   `json:"sha_pinning_required"`
+	AllowedActions      string `json:"allowed_actions,omitzero"`
+	// SHAPinningRequired is nil when GitHub does not say, and a write
+	// leaves the setting as it is when it is nil.
+	SHAPinningRequired *bool `json:"sha_pinning_required,omitzero"`
 }
 
 // OrganizationActionsPermissions returns where GitHub Actions runs in the
@@ -200,4 +205,97 @@ func (r *Reader) SecurityConfigurationDefaults(
 	}
 
 	return *defaults, nil
+}
+
+// SetOrganizationActionsPermissions sets where GitHub Actions runs in the
+// organization, and which actions may.
+func (w *Writer) SetOrganizationActionsPermissions(
+	ctx context.Context, org string, permissions OrganizationActionsPermissions,
+) error {
+	return w.write(ctx, http.MethodPut, beneath(org, "actions", "permissions"), permissions, nil)
+}
+
+// SetOrganizationWorkflowPermissions sets what a workflow's token may by
+// default in the organization's repositories.
+func (w *Writer) SetOrganizationWorkflowPermissions(
+	ctx context.Context, org string, permissions WorkflowPermissions,
+) error {
+	return w.write(ctx, http.MethodPut, beneath(org, "actions", "permissions", "workflow"), permissions, nil)
+}
+
+// SetOrganizationSelectedActions sets which actions may run in the
+// organization, whose allowed actions are "selected".
+func (w *Writer) SetOrganizationSelectedActions(ctx context.Context, org string, selected SelectedActions) error {
+	selected.PatternsAllowed = listed(selected.PatternsAllowed)
+
+	return w.write(ctx, http.MethodPut, beneath(org, "actions", "permissions", "selected-actions"), selected, nil)
+}
+
+// SetOrganizationForkApproval sets whose pull requests from a fork wait
+// for an approval before their workflows run, as [Writer.SetForkApproval]
+// does for one repository.
+func (w *Writer) SetOrganizationForkApproval(ctx context.Context, org, policy string) error {
+	return w.write(
+		ctx, http.MethodPut, beneath(org, "actions", "permissions", "fork-pr-contributor-approval"),
+		map[string]string{"approval_policy": policy}, nil,
+	)
+}
+
+// SecurityConfigurationSettings is a code security configuration as it is
+// written. A setting that is empty is not sent: GitHub gives a new
+// configuration its default for it, and leaves a configuration that is
+// updated the one it has. Name and Description are a new one's to have.
+type SecurityConfigurationSettings struct {
+	Name        string `json:"name,omitzero"`
+	Description string `json:"description,omitzero"`
+	// Enforcement is "enforced" or "unenforced".
+	Enforcement string `json:"enforcement,omitzero"`
+	// Each of these is "enabled", "disabled" or "not_set", and
+	// AdvancedSecurity "code_security" or "secret_protection" as well.
+	AdvancedSecurity              string `json:"advanced_security,omitzero"`
+	DependencyGraph               string `json:"dependency_graph,omitzero"`
+	DependabotAlerts              string `json:"dependabot_alerts,omitzero"`
+	DependabotSecurityUpdates     string `json:"dependabot_security_updates,omitzero"`
+	SecretScanning                string `json:"secret_scanning,omitzero"`
+	SecretScanningPushProtection  string `json:"secret_scanning_push_protection,omitzero"`
+	PrivateVulnerabilityReporting string `json:"private_vulnerability_reporting,omitzero"`
+	CodeScanningDefaultSetup      string `json:"code_scanning_default_setup,omitzero"`
+}
+
+// CreateSecurityConfiguration makes a code security configuration of the
+// organization, and returns it as GitHub made it, with its ID. GitHub
+// does not hold a configuration's name to be the only one of it.
+func (w *Writer) CreateSecurityConfiguration(
+	ctx context.Context, org string, settings SecurityConfigurationSettings,
+) (*SecurityConfiguration, error) {
+	var made SecurityConfiguration
+
+	err := w.write(ctx, http.MethodPost, beneath(org, "code-security", "configurations"), settings, &made)
+	if err != nil {
+		return nil, err
+	}
+
+	return &made, nil
+}
+
+// UpdateSecurityConfiguration changes the settings of a configuration
+// that the change names, and no other.
+func (w *Writer) UpdateSecurityConfiguration(
+	ctx context.Context, org string, id int64, change SecurityConfigurationSettings,
+) error {
+	return w.write(
+		ctx, http.MethodPatch, beneath(org, "code-security", "configurations", strconv.FormatInt(id, 10)),
+		change, nil,
+	)
+}
+
+// SetSecurityConfigurationDefault makes the configuration the one the
+// organization applies to its new repositories: to "all" of them, to the
+// "public" ones, to the "private_and_internal" ones, or to "none".
+func (w *Writer) SetSecurityConfigurationDefault(ctx context.Context, org string, id int64, repositories string) error {
+	return w.write(
+		ctx, http.MethodPut,
+		beneath(org, "code-security", "configurations", strconv.FormatInt(id, 10), "defaults"),
+		map[string]string{"default_for_new_repos": repositories}, nil,
+	)
 }
