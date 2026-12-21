@@ -72,6 +72,14 @@ func connect(httpClient *http.Client, baseURL, token string) (*call.API, error) 
 			Limit:  maxResponseBytes,
 			Accept: "application/vnd.github+json",
 			Header: http.Header{"X-GitHub-Api-Version": {"2022-11-28"}},
+			// An environment's name, the one GitHub has with slashes in
+			// a single place of a path: "any slashes in the name must be
+			// replaced with %2F".
+			Slashed: func(path []string, index int) bool {
+				const repository, kind, environment = "repos", 3, 4
+
+				return index == environment && path[0] == repository && path[kind] == "environments"
+			},
 			Limited: func(resp *http.Response, body []byte) (time.Duration, bool) {
 				return limitedBy(resp, func() []byte { return body })
 			},

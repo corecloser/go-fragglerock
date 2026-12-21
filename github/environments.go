@@ -9,6 +9,8 @@ import (
 // Environment is a deployment environment of a repository, and what
 // guards a deployment to it.
 type Environment struct {
+	// Name may hold slashes, and is one name all the same to every call
+	// that takes an environment's.
 	Name            string           `json:"name"`
 	ProtectionRules []ProtectionRule `json:"protection_rules"`
 	// DeploymentBranchPolicy is nil when any branch and any tag may deploy

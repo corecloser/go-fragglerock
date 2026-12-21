@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -188,10 +189,79 @@ func TestARefusalSaysWhatGitHubSaid(t *testing.T) {
 	}
 }
 
-// An owner, a repository and an environment are each one name of the
-// path, and a branch and a path in a tree are names with slashes between
-// them: one that would make the request another path's is refused, and
-// nothing is sent.
+// An environment's name may hold slashes, and is one name of the path
+// all the same: GitHub's API description asks that "any slashes in the
+// name must be replaced with %2F", and that is what is sent, with every
+// other character escaped as in any name.
+func TestAnEnvironmentWithASlashIsOneNameOfThePath(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+
+	for name, written := range map[string]string{
+		"release/eu":       "release%2Feu",
+		"release/eu/west":  "release%2Feu%2Fwest",
+		"a b/c%2Fd":        "a%20b%2Fc%252Fd",
+		"release/…/?x=1#y": "release%2F%E2%80%A6%2F%3Fx=1%23y",
+		"production":       "production",
+	} {
+		under := "/repos/octo/hello/environments/" + written
+
+		reader, read := answering(t, map[string]answer{
+			under + "/secrets":                    {body: `{"total_count":0,"secrets":[]}`},
+			under + "/deployment-branch-policies": {body: `{"total_count":0,"branch_policies":[]}`},
+		})
+
+		if _, err := reader.EnvironmentSecrets(ctx, "octo", "hello", name); err != nil {
+			t.Errorf("%q: the secrets: %v", name, err)
+		}
+
+		if _, err := reader.DeploymentBranchPolicies(ctx, "octo", "hello", name); err != nil {
+			t.Errorf("%q: the policies: %v", name, err)
+		}
+
+		writer, wrote := taking(t, map[string]answer{
+			under:                                   {body: `{}`},
+			under + "/deployment-branch-policies":   {body: `{"id":7,"name":"v*","type":"tag"}`},
+			under + "/deployment-branch-policies/7": {status: http.StatusNoContent},
+		})
+
+		if err := writer.SetEnvironment(ctx, "octo", "hello", name, github.EnvironmentSettings{}); err != nil {
+			t.Errorf("%q: the settings: %v", name, err)
+		}
+
+		if _, err := writer.CreateDeploymentBranchPolicy(ctx, "octo", "hello", name, "v*", "tag"); err != nil {
+			t.Errorf("%q: a policy made: %v", name, err)
+		}
+
+		if err := writer.DeleteDeploymentBranchPolicy(ctx, "octo", "hello", name, 7); err != nil {
+			t.Errorf("%q: a policy removed: %v", name, err)
+		}
+
+		var paths []string
+
+		for _, came := range read() {
+			paths = append(paths, came.path)
+		}
+
+		for _, came := range wrote() {
+			paths = append(paths, came.path)
+		}
+
+		want := []string{
+			under + "/secrets", under + "/deployment-branch-policies",
+			under, under + "/deployment-branch-policies", under + "/deployment-branch-policies/7",
+		}
+		if !slices.Equal(paths, want) {
+			t.Errorf("%q: the paths asked were %q, want %q", name, paths, want)
+		}
+	}
+}
+
+// An owner and a repository are each one name of the path, a branch and
+// a path in a tree are names with slashes between them, and an
+// environment is one name that may hold slashes: one that would make the
+// request another path's is refused, and nothing is sent.
 func TestANameThatIsNoStepOfThePath(t *testing.T) {
 	t.Parallel()
 
@@ -207,8 +277,43 @@ func TestANameThatIsNoStepOfThePath(t *testing.T) {
 		},
 		"a repository that steps up": func() error { _, err := reader.Rulesets(ctx, "octo", ".."); return err },
 		"a repository that stays":    func() error { _, err := reader.Pages(ctx, "octo", "."); return err },
-		"an environment with a slash": func() error {
-			_, err := reader.EnvironmentSecrets(ctx, "octo", "hello", "release/eu")
+		"no environment": func() error {
+			_, err := reader.EnvironmentSecrets(ctx, "octo", "hello", "")
+
+			return err
+		},
+		"an environment with an empty name in it": func() error {
+			_, err := reader.EnvironmentSecrets(ctx, "octo", "hello", "release//eu")
+
+			return err
+		},
+		"an environment from the root": func() error {
+			_, err := reader.EnvironmentSecrets(ctx, "octo", "hello", "/release")
+
+			return err
+		},
+		"an environment that ends with a slash": func() error {
+			_, err := reader.DeploymentBranchPolicies(ctx, "octo", "hello", "release/")
+
+			return err
+		},
+		"an environment that steps up": func() error {
+			_, err := reader.EnvironmentSecrets(ctx, "octo", "hello", "release/../../../../orgs/octo")
+
+			return err
+		},
+		"an environment that stays": func() error {
+			_, err := reader.DeploymentBranchPolicies(ctx, "octo", "hello", "release/./eu")
+
+			return err
+		},
+		"an environment with a slash and a backslash": func() error {
+			_, err := reader.EnvironmentSecrets(ctx, "octo", "hello", `release/eu\west`)
+
+			return err
+		},
+		"a repository named as environments are": func() error {
+			_, err := reader.Rulesets(ctx, "octo", "environments/release")
 
 			return err
 		},
