@@ -504,6 +504,39 @@ func writes() map[string]write {
 				}))
 			},
 		},
+		"some settings of an organization": {
+			method: http.MethodPatch, path: org,
+			body:   `{"default_repository_permission": "none", "members_can_create_public_pages": false}`,
+			answer: answer{body: `{"login": "octo", "id": 1}`},
+			do: func(ctx context.Context, writer *github.Writer) (any, error) {
+				return none(writer.UpdateOrganization(ctx, "octo", github.OrganizationChange{
+					DefaultRepositoryPermission: new("none"), MembersCanCreatePublicPages: new(false),
+				}))
+			},
+		},
+		"every setting of an organization": {
+			method: http.MethodPatch, path: org,
+			body: `{
+				"default_repository_permission": "read", "members_can_create_repositories": true,
+				"members_can_create_public_repositories": false, "members_can_fork_private_repositories": true,
+				"members_can_create_public_pages": true, "web_commit_signoff_required": true
+			}`,
+			answer: answer{body: `{"login": "octo", "id": 1}`},
+			do: func(ctx context.Context, writer *github.Writer) (any, error) {
+				return none(writer.UpdateOrganization(ctx, "octo", github.OrganizationChange{
+					DefaultRepositoryPermission: new("read"), MembersCanCreateRepositories: new(true),
+					MembersCanCreatePublicRepositories: new(false), MembersCanForkPrivateRepositories: new(true),
+					MembersCanCreatePublicPages: new(true), WebCommitSignoffRequired: new(true),
+				}))
+			},
+		},
+		"no setting of an organization": {
+			method: http.MethodPatch, path: org, body: `{}`,
+			answer: answer{body: `{"login": "octo", "id": 1}`},
+			do: func(ctx context.Context, writer *github.Writer) (any, error) {
+				return none(writer.UpdateOrganization(ctx, "octo", github.OrganizationChange{}))
+			},
+		},
 		"the actions selected in an organization": {
 			method: http.MethodPut, path: org + "/actions/permissions/selected-actions",
 			body:   `{"github_owned_allowed": true, "verified_allowed": true, "patterns_allowed": []}`,
@@ -884,6 +917,9 @@ func TestAWriteOfANameThatIsNoStepOfThePath(t *testing.T) {
 		},
 		"no organization": func(ctx context.Context, writer *github.Writer) error {
 			return writer.SetOrganizationForkApproval(ctx, "", "all_external_contributors")
+		},
+		"an organization that is a step up": func(ctx context.Context, writer *github.Writer) error {
+			return writer.UpdateOrganization(ctx, "..", github.OrganizationChange{})
 		},
 		"an organization with a backslash": func(ctx context.Context, writer *github.Writer) error {
 			_, err := writer.CreateSecurityConfiguration(ctx, `octo\x`, github.SecurityConfigurationSettings{})

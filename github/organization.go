@@ -24,6 +24,7 @@ type Organization struct {
 	// DefaultRepositoryPermission is what every member may in every
 	// repository: "read", "write", "admin" or "none".
 	DefaultRepositoryPermission        string `json:"default_repository_permission"`
+	MembersCanCreateRepositories       *bool  `json:"members_can_create_repositories"`
 	MembersCanCreatePublicRepositories *bool  `json:"members_can_create_public_repositories"`
 	MembersCanForkPrivateRepositories  *bool  `json:"members_can_fork_private_repositories"`
 	MembersCanChangeRepoVisibility     *bool  `json:"members_can_change_repo_visibility"`
@@ -46,6 +47,24 @@ func beneath(org string, under ...string) []string {
 // account that is no organization matches fragglerock.ErrNotFound.
 func (r *Reader) Organization(ctx context.Context, org string) (*Organization, error) {
 	return get[Organization](ctx, r.reads, beneath(org))
+}
+
+// OrganizationChange is what changes in an organization's settings: a
+// setting that is nil is left as it is.
+type OrganizationChange struct {
+	// DefaultRepositoryPermission is what every member may in every
+	// repository: "read", "write", "admin" or "none".
+	DefaultRepositoryPermission        *string `json:"default_repository_permission,omitzero"`
+	MembersCanCreateRepositories       *bool   `json:"members_can_create_repositories,omitzero"`
+	MembersCanCreatePublicRepositories *bool   `json:"members_can_create_public_repositories,omitzero"`
+	MembersCanForkPrivateRepositories  *bool   `json:"members_can_fork_private_repositories,omitzero"`
+	MembersCanCreatePublicPages        *bool   `json:"members_can_create_public_pages,omitzero"`
+	WebCommitSignoffRequired           *bool   `json:"web_commit_signoff_required,omitzero"`
+}
+
+// UpdateOrganization changes the settings the change names, and no other.
+func (w *Writer) UpdateOrganization(ctx context.Context, org string, change OrganizationChange) error {
+	return w.write(ctx, http.MethodPatch, beneath(org), change, nil)
 }
 
 // OrganizationOwners returns the organization's owners, of the members

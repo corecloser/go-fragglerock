@@ -46,6 +46,7 @@ func organizationReads() map[string]read {
 			want: &github.Organization{
 				Login: "octo", ID: 368692064, Description: "Greetings", Plan: &github.Plan{Name: "team"},
 				TwoFactorRequirementEnabled: new(true), DefaultRepositoryPermission: "read",
+				MembersCanCreateRepositories:       new(true),
 				MembersCanCreatePublicRepositories: new(false), MembersCanForkPrivateRepositories: new(false),
 				MembersCanChangeRepoVisibility: new(false), MembersCanDeleteRepositories: new(false),
 				MembersCanCreatePublicPages: new(true), WebCommitSignoffRequired: new(true),
