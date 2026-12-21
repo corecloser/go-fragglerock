@@ -12,8 +12,8 @@ import (
 //
 // GitHub gives the merge settings to a token that may write to the
 // repository only, and SecurityAndAnalysis to one that may administer it:
-// to another token the first read false or empty and the second is nil,
-// which says nothing of the repository. Permissions is what the token may.
+// what GitHub does not give is nil, or empty, which says nothing of the
+// repository. Permissions is what the token may.
 type Repository struct {
 	Name          string   `json:"name"`
 	FullName      string   `json:"full_name"`
@@ -35,13 +35,14 @@ type Repository struct {
 	// Permissions is nil when the request had no token GitHub knows.
 	Permissions *Permissions `json:"permissions"`
 
-	// The merge settings.
-	AllowMergeCommit         bool   `json:"allow_merge_commit"`
-	AllowSquashMerge         bool   `json:"allow_squash_merge"`
-	AllowRebaseMerge         bool   `json:"allow_rebase_merge"`
-	AllowAutoMerge           bool   `json:"allow_auto_merge"`
-	AllowUpdateBranch        bool   `json:"allow_update_branch"`
-	DeleteBranchOnMerge      bool   `json:"delete_branch_on_merge"`
+	// The merge settings: each is nil, and the title and the message "",
+	// when GitHub does not give it.
+	AllowMergeCommit         *bool  `json:"allow_merge_commit"`
+	AllowSquashMerge         *bool  `json:"allow_squash_merge"`
+	AllowRebaseMerge         *bool  `json:"allow_rebase_merge"`
+	AllowAutoMerge           *bool  `json:"allow_auto_merge"`
+	AllowUpdateBranch        *bool  `json:"allow_update_branch"`
+	DeleteBranchOnMerge      *bool  `json:"delete_branch_on_merge"`
 	SquashMergeCommitTitle   string `json:"squash_merge_commit_title"`
 	SquashMergeCommitMessage string `json:"squash_merge_commit_message"`
 
