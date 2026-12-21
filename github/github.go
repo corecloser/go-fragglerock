@@ -1,7 +1,8 @@
 // Package github is a slice of GitHub's REST API: the settings of a
 // repository and of an organization and what guards each, an
-// organization's teams, and an account, as its own API returns them; and
-// the writes that change those settings.
+// organization's teams, and an account, as its own API returns them, and
+// the writes that change those settings; a repository's pull requests
+// and references, and the account's subscription to it.
 //
 // What reads and what writes are apart, each made with a token of its own:
 // a [Reader] has no method that changes anything at GitHub, so that what
@@ -45,8 +46,9 @@ import (
 // own, which ends with /api/v3/.
 const DefaultBaseURL = "https://api.github.com/"
 
-// maxResponseBytes caps a response body. The longest answer read here is
-// a file's contents, which GitHub gives this way up to 1 MB, in base64.
+// maxResponseBytes caps a response body. The longest answers read here
+// are a file's contents, which GitHub gives this way up to 1 MB, in
+// base64, and a page of a hundred pull requests, of some 2 MB.
 const maxResponseBytes = 8 << 20
 
 // vendor is GitHub's name, as an error says it.
