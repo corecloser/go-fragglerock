@@ -67,13 +67,13 @@ func reads() map[string]read {
 					Maintain: true,
 					Admin:    true,
 				},
-				AllowMergeCommit:         true,
-				AllowSquashMerge:         true,
-				AllowRebaseMerge:         true,
-				AllowAutoMerge:           true,
-				AllowUpdateBranch:        true,
+				AllowMergeCommit:         new(true),
+				AllowSquashMerge:         new(true),
+				AllowRebaseMerge:         new(true),
+				AllowAutoMerge:           new(true),
+				AllowUpdateBranch:        new(true),
 				AllowForking:             true,
-				DeleteBranchOnMerge:      true,
+				DeleteBranchOnMerge:      new(true),
 				WebCommitSignoffRequired: true,
 				SquashMergeCommitTitle:   "PR_TITLE",
 				SquashMergeCommitMessage: "PR_BODY",
@@ -81,6 +81,24 @@ func reads() map[string]read {
 					SecretScanning:               &github.Feature{Status: "enabled"},
 					SecretScanningPushProtection: &github.Feature{Status: "disabled"},
 				},
+			},
+		},
+		"a repository whose merge settings are off": {
+			path: "/repos/octo/hello",
+			body: `{
+				"name": "hello", "full_name": "octo/hello", "default_branch": "main", "topics": [],
+				"allow_merge_commit": false, "allow_squash_merge": false, "allow_rebase_merge": false,
+				"allow_auto_merge": false, "allow_update_branch": false, "delete_branch_on_merge": false,
+				"permissions": {"admin": false, "maintain": false, "push": true, "triage": true, "pull": true}
+			}`,
+			ask: func(ctx context.Context, reader *github.Reader) (any, error) {
+				return reader.Repository(ctx, "octo", "hello")
+			},
+			want: &github.Repository{
+				Name: "hello", FullName: "octo/hello", DefaultBranch: "main", Topics: []string{},
+				AllowMergeCommit: new(false), AllowSquashMerge: new(false), AllowRebaseMerge: new(false),
+				AllowAutoMerge: new(false), AllowUpdateBranch: new(false), DeleteBranchOnMerge: new(false),
+				Permissions: &github.Permissions{Pull: true, Triage: true, Push: true},
 			},
 		},
 		"a repository, to a token that may only read it": {
