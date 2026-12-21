@@ -48,7 +48,8 @@ type HookConfig struct {
 	// nothing when the webhook has none.
 	Secret string
 	// InsecureSSL says the certificate of the URL's host is not verified.
-	InsecureSSL bool
+	// It is nil when GitHub does not say which.
+	InsecureSSL *bool
 }
 
 // UnmarshalJSON reads a configuration as GitHub gives it, whose
@@ -64,10 +65,10 @@ func (c *HookConfig) UnmarshalJSON(data []byte) error {
 		return err //nolint:wrapcheck // the decoder's own error, to the decoder that called
 	}
 
-	*c = HookConfig{
-		URL:         given.URL,
-		Secret:      given.Secret,
-		InsecureSSL: given.InsecureSSL != "" && given.InsecureSSL != "0",
+	*c = HookConfig{URL: given.URL, Secret: given.Secret}
+
+	if given.InsecureSSL != "" {
+		c.InsecureSSL = new(given.InsecureSSL != "0")
 	}
 
 	return nil

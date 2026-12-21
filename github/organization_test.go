@@ -175,7 +175,10 @@ func organizationReads() map[string]read {
 				return reader.OrganizationHooks(ctx, "octo")
 			},
 			want: []github.Hook{
-				{ID: 1, Config: github.HookConfig{URL: "https://example.org/a", Secret: "********", InsecureSSL: true}},
+				{
+					ID:     1,
+					Config: github.HookConfig{URL: "https://example.org/a", Secret: "********", InsecureSSL: new(true)},
+				},
 			},
 		},
 		"the apps installed": {
