@@ -405,17 +405,21 @@ func reads() map[string]read {
 				{"id": 2, "config": {"insecure_ssl": "1", "url": "https://example.org/b"}},
 				{"id": 3, "config": {"insecure_ssl": 0, "url": "https://example.org/c"}},
 				{"id": 4, "config": {"insecure_ssl": 1, "url": "https://example.org/d"}},
-				{"id": 5, "config": {"url": "https://example.org/e"}}
+				{"id": 5, "config": {"url": "https://example.org/e"}},
+				{"id": 6, "config": {"url": "https://example.org/f", "insecure_ssl": null}}
 			]`,
 			ask: func(ctx context.Context, reader *github.Reader) (any, error) {
 				return reader.Hooks(ctx, "octo", "hello")
 			},
 			want: []github.Hook{
-				{ID: 1, Config: github.HookConfig{URL: "https://example.org/a", Secret: "********"}},
-				{ID: 2, Config: github.HookConfig{URL: "https://example.org/b", InsecureSSL: true}},
-				{ID: 3, Config: github.HookConfig{URL: "https://example.org/c"}},
-				{ID: 4, Config: github.HookConfig{URL: "https://example.org/d", InsecureSSL: true}},
+				{ID: 1, Config: github.HookConfig{
+					URL: "https://example.org/a", Secret: "********", InsecureSSL: new(false),
+				}},
+				{ID: 2, Config: github.HookConfig{URL: "https://example.org/b", InsecureSSL: new(true)}},
+				{ID: 3, Config: github.HookConfig{URL: "https://example.org/c", InsecureSSL: new(false)}},
+				{ID: 4, Config: github.HookConfig{URL: "https://example.org/d", InsecureSSL: new(true)}},
 				{ID: 5, Config: github.HookConfig{URL: "https://example.org/e"}},
+				{ID: 6, Config: github.HookConfig{URL: "https://example.org/f"}},
 			},
 		},
 		"the deploy keys": {
