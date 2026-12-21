@@ -87,9 +87,12 @@ func connect(httpClient *http.Client, baseURL, token string) (*call.API, error) 
 // when the answer says neither: GitHub's documentation asks for a minute
 // at least then, and for longer after each refusal that follows.
 //
-// Limited reads the status and the header, and the start of the body of a
-// 403 they do not settle: the answer is left with its body whole, for
-// whoever reads it next.
+// Limited reads the status and the header, and of a 403 they do not
+// settle the first 16 KiB of the body, which it waits for as any read of
+// the body does: the answer is left with its body whole, for whoever reads
+// it next. It is asked before the body is read: of a body that was read
+// already, and of one longer than that, it says what the status and the
+// header say.
 func Limited(resp *http.Response) (wait time.Duration, limited bool) {
 	if resp == nil {
 		return 0, false
