@@ -36,6 +36,11 @@ type Vendor struct {
 	Limit int64
 	// Slash says that every path of the API ends with a slash.
 	Slash bool
+	// Slashed reports whether the segment at index of a path is a name
+	// that may hold slashes, at a vendor whose API has such a name in
+	// one place of a path and reads it whole with each slash written
+	// %2F. With none, no segment holds a slash.
+	Slashed func(path []string, index int) bool
 	// Accept is the media type a request asks for, when it is not
 	// application/json: the answer is JSON all the same.
 	Accept string
@@ -181,12 +186,13 @@ func (a *API) Once(ctx context.Context, method string, path []string, body, out 
 // that a server reads as a step in the path and not as a name, is refused:
 // with it the request would be for another path than the one it is made
 // for. One that holds a slash is such a segment however it is escaped: a
-// server that decodes a path before it routes reads %2F as a slash.
+// server that decodes a path before it routes reads %2F as a slash. The
+// vendor's own word that it reads one whole is what lets a slash through.
 func (a *API) escaped(path []string) (string, error) {
 	var written strings.Builder
 
 	for index, segment := range path {
-		if segment == "" || segment == "." || segment == ".." || strings.ContainsAny(segment, `/\`) {
+		if !a.named(path, index) {
 			return "", fmt.Errorf(
 				"%w: %s: %q is no name in a path, after %q",
 				fragglerock.ErrInvalid, a.vendor.Name, segment, written.String(),
@@ -205,6 +211,28 @@ func (a *API) escaped(path []string) (string, error) {
 	}
 
 	return written.String(), nil
+}
+
+// named reports whether the segment at index of path is one name of it.
+func (a *API) named(path []string, index int) bool {
+	if a.vendor.Slashed == nil || !a.vendor.Slashed(path, index) {
+		return name(path[index])
+	}
+
+	// Each part a name of its own: a server that decodes the path before
+	// it routes then walks down it, never up and never from its root.
+	for part := range strings.SplitSeq(path[index], "/") {
+		if !name(part) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// name reports whether a segment is a name, and no step in a path.
+func name(segment string) bool {
+	return segment != "" && segment != "." && segment != ".." && !strings.ContainsAny(segment, `/\`)
 }
 
 func (a *API) send(

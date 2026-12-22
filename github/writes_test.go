@@ -898,8 +898,14 @@ func TestAWriteOfANameThatIsNoStepOfThePath(t *testing.T) {
 		"no branch": func(ctx context.Context, writer *github.Writer) error {
 			return writer.RenameBranch(ctx, "octo", "hello", "", "main")
 		},
-		"an environment with a slash": func(ctx context.Context, writer *github.Writer) error {
-			return writer.SetEnvironment(ctx, "octo", "hello", "release/eu", github.EnvironmentSettings{})
+		"an environment with an empty name in it": func(ctx context.Context, writer *github.Writer) error {
+			return writer.SetEnvironment(ctx, "octo", "hello", "release//eu", github.EnvironmentSettings{})
+		},
+		"an environment that steps up after a name": func(ctx context.Context, writer *github.Writer) error {
+			return writer.SetEnvironment(ctx, "octo", "hello", "release/../../hello2", github.EnvironmentSettings{})
+		},
+		"an environment with a backslash": func(ctx context.Context, writer *github.Writer) error {
+			return writer.DeleteDeploymentBranchPolicy(ctx, "octo", "hello", `release\eu`, 7)
 		},
 		"no environment": func(ctx context.Context, writer *github.Writer) error {
 			return writer.DeleteDeploymentBranchPolicy(ctx, "octo", "hello", "", 7)
