@@ -1,2 +1,2 @@
-go.farcloser.world/xhttp v0.0.0-20261223070533-e80043457bf7 h1:SvSw8fp5uO0kA3/BKHjW3A4AI5CuUKrBhLzn6E7QaCc=
-go.farcloser.world/xhttp v0.0.0-20261223070533-e80043457bf7/go.mod h1:b0IIgQsL8bq0nyHIsTdBggt1Zfie4cf700XwB2/lcDk=
+go.farcloser.world/xhttp v0.1.0 h1:qEFRFbk/RVsUBxi0oXsLgl8DazWQH0wdnuF8LWjQdRE=
+go.farcloser.world/xhttp v0.1.0/go.mod h1:b0IIgQsL8bq0nyHIsTdBggt1Zfie4cf700XwB2/lcDk=
