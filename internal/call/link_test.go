@@ -43,6 +43,17 @@ func TestWhatALinkHeaderGives(t *testing.T) {
 		"another parameter of that value": {[]string{`<https://a.example/2>; title="next"`}, "next", ""},
 		"no end to the target":            {[]string{`<https://a.example/2; rel="next"`}, "next", ""},
 		"no target":                       {[]string{`rel="next"`}, "next", ""},
+		"a second rel":                    {[]string{`<https://a.example/2>; rel="prev"; rel="next"`}, "next", ""},
+		"a second rel, the first empty":   {[]string{`<https://a.example/2>; rel=""; rel="next"`}, "next", ""},
+		"a second rel, in another case":   {[]string{`<https://a.example/2>; REL=prev; rel=next`}, "next", ""},
+		"the first rel of two": {
+			[]string{`<https://a.example/2>; rel="prev"; rel="next"`}, "prev", "https://a.example/2",
+		},
+		"a second link after two rels": {
+			[]string{`<https://a.example/1>; rel="prev"; rel="next", <https://a.example/2>; rel="next"`},
+			"next",
+			"https://a.example/2",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -52,10 +63,27 @@ func TestWhatALinkHeaderGives(t *testing.T) {
 				header.Add("Link", value)
 			}
 
-			if got := call.Link(header, test.relation); got != test.want {
-				t.Errorf("%q in %q is %q, want %q", test.relation, test.header, got, test.want)
+			got, found := call.Link(header, test.relation)
+			if got != test.want || found != (test.want != "") {
+				t.Errorf("%q in %q is %q, found %t, want %q", test.relation, test.header, got, found, test.want)
 			}
 		})
+	}
+}
+
+// A link with an empty target is a link, to the page that gives it (RFC
+// 3986, section 4.4), and is told from no link at all.
+func TestALinkWithAnEmptyTarget(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []string{`<>; rel="next"`, `<https://a.example/1>; rel="prev", <>; rel="next"`} {
+		if got, found := call.Link(http.Header{"Link": {value}}, "next"); got != "" || !found {
+			t.Errorf("next in %q is %q, found %t, want an empty target that is found", value, got, found)
+		}
+	}
+
+	if got, found := call.Link(http.Header{"Link": {`<>; rel="prev"`}}, "next"); got != "" || found {
+		t.Errorf("a link that is not the next is %q, found %t", got, found)
 	}
 }
 
@@ -67,9 +95,13 @@ func FuzzLink(f *testing.F) {
 	f.Add(`<<>>;;==,,""\`, "")
 
 	f.Fuzz(func(t *testing.T, value, relation string) {
-		got := call.Link(http.Header{"Link": {value}}, relation)
-		if got != "" && !strings.Contains(value, "<"+got+">") {
+		got, found := call.Link(http.Header{"Link": {value}}, relation)
+		if found && !strings.Contains(value, "<"+got+">") {
 			t.Fatalf("%q in %q is %q", relation, value, got)
+		}
+
+		if !found && got != "" {
+			t.Fatalf("%q in %q is %q, and not found", relation, value, got)
 		}
 	})
 }

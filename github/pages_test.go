@@ -237,7 +237,8 @@ func TestAListThatDoesNotEnd(t *testing.T) {
 }
 
 // A next page that a link names with no query is no page to ask for: it
-// would be the first again.
+// would be the first again. A link with no target at all is one, and not
+// the end of the list.
 func TestANextPageWithNoQuery(t *testing.T) {
 	t.Parallel()
 
@@ -245,6 +246,7 @@ func TestANextPageWithNoQuery(t *testing.T) {
 		`<https://api.github.com/repositories/1296269/keys>; rel="next"`,
 		`<https://api.github.com/repositories/1296269/keys?>; rel="next"`,
 		`<https://api.github.com/%zz?page=2>; rel="next"`,
+		`<>; rel="next"`,
 	} {
 		reader, came := answering(t, map[string]answer{
 			"/repos/octo/hello/keys": {header: http.Header{"Link": {link}}, body: `[{"id": 1}]`},
@@ -258,6 +260,30 @@ func TestANextPageWithNoQuery(t *testing.T) {
 		if asked := came(); len(asked) != 1 {
 			t.Errorf("%s: %d requests, want 1", link, len(asked))
 		}
+	}
+}
+
+// A link is the next page by its first rel alone: one whose second rel
+// says next is of another relation, and ends the list.
+func TestALinkWhoseSecondRelIsNext(t *testing.T) {
+	t.Parallel()
+
+	reader, came := answering(t, map[string]answer{
+		"/repos/octo/hello/keys": {
+			header: http.Header{"Link": {
+				`<https://api.github.com/repositories/1296269/keys?per_page=100&page=7>; rel="prev"; rel="next"`,
+			}},
+			body: `[{"id": 1}]`,
+		},
+	})
+
+	keys, err := reader.DeployKeys(t.Context(), "octo", "hello")
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("%d keys, %v; want the one key of the one page", len(keys), err)
+	}
+
+	if asked := came(); len(asked) != 1 {
+		t.Errorf("%d requests, want 1", len(asked))
 	}
 }
 

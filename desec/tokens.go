@@ -107,8 +107,8 @@ func (a *Admin) HasDomain(ctx context.Context, name string) (bool, error) {
 	}
 }
 
-// Tokens returns the account's tokens, however many pages deSEC gives
-// them in.
+// Tokens returns every token of the account. More of them than the package
+// reads of a list is an error, as its documentation says.
 func (a *Admin) Tokens(ctx context.Context) ([]Token, error) {
 	return list[Token](ctx, a.manages, tokenPath())
 }
@@ -143,8 +143,8 @@ func (a *Admin) SetTokenRights(ctx context.Context, id string, spec TokenSpec) e
 	return a.manages.Do(ctx, http.MethodPatch, tokenPath(id), spec, nil)
 }
 
-// Policies returns the token's policies, however many pages deSEC gives
-// them in.
+// Policies returns every policy of the token. More of them than the package
+// reads of a list is an error, as its documentation says.
 func (a *Admin) Policies(ctx context.Context, tokenID string) ([]Policy, error) {
 	return list[Policy](ctx, a.manages, policiesPath(tokenID))
 }
