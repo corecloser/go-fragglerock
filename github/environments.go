@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+
+	"go.farcloser.world/fragglerock/internal/call"
 )
 
 // Environment is a deployment environment of a repository, and what
@@ -110,7 +112,7 @@ type RequiredReviewer struct {
 func (w *Writer) SetEnvironment(
 	ctx context.Context, owner, repo, environment string, settings EnvironmentSettings,
 ) error {
-	settings.Reviewers = listed(settings.Reviewers)
+	settings.Reviewers = call.Listed(settings.Reviewers)
 
 	return w.write(ctx, http.MethodPut, within(owner, repo, "environments", environment), settings, nil)
 }

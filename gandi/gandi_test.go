@@ -270,6 +270,37 @@ func TestANameIsOneStepOfThePath(t *testing.T) {
 	}
 }
 
+// A success that is JSON's null is no list and no registration: it is
+// ErrUnexpected, and nothing is returned of it.
+func TestAnAnswerThatIsNull(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "null\n")
+	}))
+	defer srv.Close()
+
+	reader, err := gandi.NewReader(srv.Client(), srv.URL+"/v5/domain/", "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ns, err := reader.Nameservers(t.Context(), "example.org")
+	if !errors.Is(err, fragglerock.ErrUnexpected) || ns != nil {
+		t.Errorf("nameservers: %v, err = %v, want none and ErrUnexpected", ns, err)
+	}
+
+	keys, err := reader.Keys(t.Context(), "example.org")
+	if !errors.Is(err, fragglerock.ErrUnexpected) || keys != nil {
+		t.Errorf("keys: %v, err = %v, want none and ErrUnexpected", keys, err)
+	}
+
+	registration, err := reader.Domain(t.Context(), "example.org")
+	if !errors.Is(err, fragglerock.ErrUnexpected) || registration != nil {
+		t.Errorf("a registration: %+v, err = %v, want none and ErrUnexpected", registration, err)
+	}
+}
+
 // Gandi's answers are read up to 1 MiB.
 const answerCap = 1 << 20
 

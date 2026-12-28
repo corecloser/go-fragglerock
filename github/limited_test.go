@@ -3,6 +3,7 @@ package github_test
 import (
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -48,7 +49,9 @@ func (r refusing) RoundTrip(req *http.Request) (*http.Response, error) {
 // GitHub refuses for the rate of the requests with a 429, and with a 403
 // that a Retry-After, a spent allowance or a body that says a secondary
 // rate limit tells from a refusal of the token; the wait is the
-// Retry-After, and else the time until a spent allowance is given again. Limited says it of an answer, and a refusal
+// Retry-After, and else the time until a spent allowance is given again,
+// the longest wait there is for a time that is past every wait, every
+// time or every number. Limited says it of an answer, and a refusal
 // carries the same: it is ErrRateLimited and no ErrUnauthorized, with the
 // wait. The clock is testing/synctest's, so a date is an exact wait.
 func TestWhatIsARefusalForTheRate(t *testing.T) {
@@ -97,7 +100,10 @@ func TestWhatIsARefusalForTheRate(t *testing.T) {
 			"403, spent, no reset":         {status: 403, header: map[string]string{remaining: "0"}, limited: true},
 			"403, spent, a signed reset":   {status: 403, header: map[string]string{remaining: "0", reset: "+" + in90}, limited: true},
 			"403, spent, a reset unread":   {status: 403, header: map[string]string{remaining: "0", reset: "later"}, limited: true},
-			"403, spent, a reset too long": {status: 403, header: map[string]string{remaining: "0", reset: "99999999999999999999"}, limited: true},
+			"403, spent, a reset too long": {status: 403, header: map[string]string{remaining: "0", reset: "99999999999999999999"}, limited: true, wait: math.MaxInt64},
+			"403, spent, the last second":  {status: 403, header: map[string]string{remaining: "0", reset: "9223372036854775807"}, limited: true, wait: math.MaxInt64},
+			"403, spent, past every time":  {status: 403, header: map[string]string{remaining: "0", reset: "9223372000000000000"}, limited: true, wait: math.MaxInt64},
+			"403, spent, past every wait":  {status: 403, header: map[string]string{remaining: "0", reset: "99999999999"}, limited: true, wait: math.MaxInt64},
 			"403, secondary":               {status: 403, body: secondary, limited: true},
 			"403, secondary, not spent":    {status: 403, header: map[string]string{remaining: "4987", reset: in90}, body: secondary, limited: true},
 			"403, secondary, a wait":       {status: 403, header: map[string]string{after: "60", remaining: "4987"}, body: secondary, limited: true, wait: time.Minute},

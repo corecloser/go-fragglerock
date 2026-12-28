@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"go.farcloser.world/fragglerock"
@@ -152,8 +153,8 @@ type Key struct {
 	Managed bool     `json:"managed"`
 }
 
-// RRset is a record set as deSEC exchanges it. An empty Records in a bulk
-// write deletes the set.
+// RRset is a record set as deSEC exchanges it. A Records that is empty, or
+// nil, in a bulk write deletes the set.
 type RRset struct {
 	Subname string   `json:"subname"`
 	Type    string   `json:"type"`
@@ -219,5 +220,11 @@ func (w *Writer) PutRRsets(ctx context.Context, domain string, sets []RRset) err
 		return nil
 	}
 
-	return w.writes.Do(ctx, http.MethodPut, zonePath(domain, "rrsets"), sets, nil)
+	// A copy: the sets are the caller's, and are left as they are.
+	sent := slices.Clone(sets)
+	for index := range sent {
+		sent[index].Records = call.Listed(sent[index].Records)
+	}
+
+	return w.writes.Do(ctx, http.MethodPut, zonePath(domain, "rrsets"), sent, nil)
 }

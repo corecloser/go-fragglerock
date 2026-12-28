@@ -154,11 +154,22 @@ func redirects(policy func(req *http.Request, via []*http.Request) error) func(*
 	}
 }
 
+// Listed is a list as a request sends it: one that is nil is sent as an
+// empty list, where JSON's null is another thing to a vendor.
+func Listed[T any](items []T) []T {
+	if items == nil {
+		return []T{}
+	}
+
+	return items
+}
+
 // Do makes the request and decodes its answer into out. The path is its
 // segments under the API's base, each of them one name: one that could
 // be read as more than a name, or as a step in the path, is refused, and
 // nothing is sent. A body that is not nil is sent as JSON; an out that is
-// nil reads no answer.
+// nil reads no answer, and an answer that is JSON's null is none to read:
+// it is fragglerock.ErrUnexpected.
 func (a *API) Do(ctx context.Context, method string, path []string, body, out any) error {
 	_, err := a.send(ctx, method, path, nil, body, out, false)
 
@@ -281,6 +292,14 @@ func (a *API) send(
 		return nil, fmt.Errorf(
 			"%w: %s: %s %s: the answer is longer than the %d bytes read of one",
 			fragglerock.ErrUnexpected, a.vendor.Name, method, path, a.vendor.Limit,
+		)
+	}
+
+	// The decoder takes a null for anything, with no error, and leaves out
+	// as it was: every field zero, or a list of nothing.
+	if string(bytes.Trim(data, " \t\r\n")) == "null" {
+		return nil, fmt.Errorf(
+			"%w: %s: %s %s: the answer is null", fragglerock.ErrUnexpected, a.vendor.Name, method, path,
 		)
 	}
 

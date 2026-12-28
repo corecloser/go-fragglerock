@@ -64,9 +64,10 @@ type Error struct {
 	Path   string
 	// Status is the answer's.
 	Status int
-	// Message is what the vendor said: the message of the answer's body
-	// where the vendor's API gives its refusals one, and else the start of
-	// the body, as it came.
+	// Message is what the vendor said, of which the first 4 KiB are kept.
+	// At GitHub it is the message of the answer's body, with what each of
+	// its errors says, and the body as it came when it has neither. At
+	// deSEC and at Gandi it is the body as it came.
 	Message string
 	// RetryAfter is how long the vendor asks to be left before it is asked
 	// again, counted from when the answer was read; zero when it does not

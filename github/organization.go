@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+
+	"go.farcloser.world/fragglerock/internal/call"
 )
 
 // Organization is an organization's settings.
@@ -245,7 +247,7 @@ func (w *Writer) SetOrganizationWorkflowPermissions(
 // SetOrganizationSelectedActions sets which actions may run in the
 // organization, whose allowed actions are "selected".
 func (w *Writer) SetOrganizationSelectedActions(ctx context.Context, org string, selected SelectedActions) error {
-	selected.PatternsAllowed = listed(selected.PatternsAllowed)
+	selected.PatternsAllowed = call.Listed(selected.PatternsAllowed)
 
 	return w.write(ctx, http.MethodPut, beneath(org, "actions", "permissions", "selected-actions"), selected, nil)
 }
