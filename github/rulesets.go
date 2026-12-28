@@ -1,8 +1,10 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strconv"
 )
@@ -48,11 +50,12 @@ type Rule struct {
 	Parameters *RuleParameters `json:"parameters,omitzero"`
 }
 
-// RuleParameters is the parameters of a rule, of the ones read here: each
-// belongs to one type of rule, and is nil or empty in another's.
+// RuleParameters is the parameters of a rule. The ones named here each
+// belong to one type of rule, and are nil or empty in another's.
 //
-// A rule that is written is sent the ones that are not nil, and GitHub
-// wants every one of its type's but AllowedMergeMethods.
+// A rule that is written is sent the named ones that are not nil, and
+// GitHub wants every one of its type's but AllowedMergeMethods. A parameter
+// this package does not name is written back as it was read.
 type RuleParameters struct {
 	// These are a "pull_request" rule's.
 	RequiredApprovingReviewCount   *int     `json:"required_approving_review_count,omitzero"`
@@ -64,6 +67,85 @@ type RuleParameters struct {
 	// These are a "required_status_checks" rule's.
 	StrictRequiredStatusChecksPolicy *bool         `json:"strict_required_status_checks_policy,omitzero"`
 	RequiredStatusChecks             []StatusCheck `json:"required_status_checks,omitzero"`
+
+	// kept is the parameters that were read and are not named. A copy of
+	// the RuleParameters shares the map: it is replaced, and never written
+	// to.
+	kept map[string]json.RawMessage
+}
+
+// namedParameters is the parameters that are named, as the encoder and
+// the decoder read a struct: a RuleParameters without its methods.
+type namedParameters RuleParameters
+
+// UnmarshalJSON reads the parameters that are named into their fields, and
+// keeps the others as they came.
+func (p *RuleParameters) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, (*namedParameters)(p)); err != nil {
+		return err //nolint:wrapcheck // the decoder's own error, to the decoder that called
+	}
+
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil {
+		return err //nolint:wrapcheck // the decoder's own error, to the decoder that called
+	}
+
+	kept := maps.Clone(p.kept)
+
+	for name, value := range members {
+		named, err := names(name)
+		if err != nil {
+			return err
+		}
+
+		if named {
+			continue
+		}
+
+		if kept == nil {
+			kept = map[string]json.RawMessage{}
+		}
+
+		kept[name] = value
+	}
+
+	p.kept = kept
+
+	return nil
+}
+
+// names reports whether the decoder reads a parameter of the name into a
+// field of RuleParameters. The decoder is asked: it reads a name in any
+// case, which a list of the fields' names would not say.
+func names(parameter string) (bool, error) {
+	// A null is read into a field of any type and changes nothing in it:
+	// what the decoder refuses of the probe is the name.
+	probe, err := json.Marshal(map[string]any{parameter: nil})
+	if err != nil {
+		return false, err //nolint:wrapcheck // the encoder's own error, to the decoder that called
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(probe))
+	decoder.DisallowUnknownFields()
+
+	return decoder.Decode(new(namedParameters)) == nil, nil
+}
+
+// MarshalJSON writes the named parameters that are not nil, in the order
+// of the fields. With parameters that were kept, it writes them all in the
+// order of their names.
+func (p RuleParameters) MarshalJSON() ([]byte, error) {
+	set, err := json.Marshal(namedParameters(p))
+	if err != nil || len(p.kept) == 0 {
+		return set, err //nolint:wrapcheck // the encoder's own error, to the encoder that called
+	}
+
+	members := maps.Clone(p.kept)
+	if err = json.Unmarshal(set, &members); err != nil {
+		return nil, err //nolint:wrapcheck // the decoder's own error, of what the encoder wrote
+	}
+
+	return json.Marshal(members) //nolint:wrapcheck // the encoder's own error, to the encoder that called
 }
 
 // StatusCheck is a check a "required_status_checks" rule requires.
