@@ -1,7 +1,9 @@
 package github_test
 
 import (
+	"context"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -116,7 +118,8 @@ func TestWhatEveryRequestCarries(t *testing.T) {
 }
 
 // A reader is made of an https base URL, a client and a token, and of
-// nothing less.
+// nothing less. The caller's HTTP client is its own still, whatever was
+// made of it.
 func TestWhatAReaderIsMadeOf(t *testing.T) {
 	t.Parallel()
 
@@ -141,6 +144,95 @@ func TestWhatAReaderIsMadeOf(t *testing.T) {
 
 	if _, err := github.NewReader(http.DefaultClient, github.DefaultBaseURL, "secret"); err != nil {
 		t.Errorf("github.com's API: %v", err)
+	}
+
+	mine := &http.Client{}
+	if _, err := github.NewReader(mine, github.DefaultBaseURL, "secret"); err != nil ||
+		!reflect.DeepEqual(mine, &http.Client{}) {
+		t.Errorf("err = %v, and the caller's client is now %+v", err, mine)
+	}
+}
+
+// A redirect to another host takes the request there and not the token:
+// the host is told apart by its port too, which net/http's own rule for
+// an Authorization header is not. It is so of a read, and of a write that
+// a 307 has asked again of the other host, with its method and its body.
+func TestARedirectElsewhereCarriesNoToken(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		asks string
+		ask  func(ctx context.Context, httpClient *http.Client, baseURL string) error
+	}{
+		"a read": {
+			asks: "GET /repos/octo/hello ",
+			ask: func(ctx context.Context, httpClient *http.Client, baseURL string) error {
+				reader, err := github.NewReader(httpClient, baseURL, "secret")
+				if err != nil {
+					return err
+				}
+
+				_, err = reader.Repository(ctx, "octo", "hello")
+
+				return err
+			},
+		},
+		"a write": {
+			asks: `PUT /repos/octo/hello/topics {"names":["dns"]}`,
+			ask: func(ctx context.Context, httpClient *http.Client, baseURL string) error {
+				writer, err := github.NewWriter(httpClient, baseURL, "secret")
+				if err != nil {
+					return err
+				}
+
+				return writer.ReplaceTopics(ctx, "octo", "hello", []string{"dns"})
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				lock sync.Mutex
+				// What each host was asked, and with which Authorization.
+				here, there []string
+			)
+
+			seen := func(came *[]string, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+
+				lock.Lock()
+				defer lock.Unlock()
+
+				*came = append(*came, r.Method+" "+r.URL.Path+" "+string(body)+" as "+r.Header.Get("Authorization"))
+			}
+
+			elsewhere := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seen(&there, r)
+
+				_, _ = io.WriteString(w, `{"name":"hello"}`)
+			}))
+			defer elsewhere.Close()
+
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seen(&here, r)
+
+				http.Redirect(w, r, elsewhere.URL+r.URL.Path, http.StatusTemporaryRedirect)
+			}))
+			defer srv.Close()
+
+			if err := test.ask(t.Context(), srv.Client(), srv.URL+"/"); err != nil {
+				t.Fatal(err)
+			}
+
+			lock.Lock()
+			defer lock.Unlock()
+
+			if !slices.Equal(here, []string{test.asks + " as Bearer secret"}) ||
+				!slices.Equal(there, []string{test.asks + " as "}) {
+				t.Errorf("the API was asked %q, and the other host %q", here, there)
+			}
+		})
 	}
 }
 

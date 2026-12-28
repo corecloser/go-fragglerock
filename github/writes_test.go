@@ -946,6 +946,7 @@ func TestAWriteOfANameThatIsNoStepOfThePath(t *testing.T) {
 }
 
 // A writer is made of what a reader is made of, and is refused the same.
+// The caller's HTTP client is its own still, whatever was made of it.
 func TestWhatAWriterIsMadeOf(t *testing.T) {
 	t.Parallel()
 
@@ -968,5 +969,11 @@ func TestWhatAWriterIsMadeOf(t *testing.T) {
 
 	if _, err := github.NewWriter(http.DefaultClient, github.DefaultBaseURL, "secret"); err != nil {
 		t.Errorf("github.com's API: %v", err)
+	}
+
+	mine := &http.Client{}
+	if _, err := github.NewWriter(mine, github.DefaultBaseURL, "secret"); err != nil ||
+		!reflect.DeepEqual(mine, &http.Client{}) {
+		t.Errorf("err = %v, and the caller's client is now %+v", err, mine)
 	}
 }
