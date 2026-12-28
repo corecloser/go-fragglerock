@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"go.farcloser.world/fragglerock"
 	"go.farcloser.world/fragglerock/internal/call"
@@ -104,16 +103,13 @@ func (a *Admin) HasDomain(ctx context.Context, name string) (bool, error) {
 		return false, nil
 	case err != nil:
 		return false, err
-	// As DNS reads a name: whatever its case, with the dot of the root
-	// or without.
-	case !strings.EqualFold(strings.TrimSuffix(held.Name, "."), strings.TrimSuffix(name, ".")):
-		return false, fmt.Errorf(
-			"%w: %s: GET %s/: the answer names the zone %q, and not %q",
-			fragglerock.ErrUnexpected, vendor, strings.Join(zonePath(name), "/"), held.Name, name,
-		)
-	default:
-		return true, nil
 	}
+
+	if err = held.answers(http.MethodGet, zonePath(name), name); err != nil {
+		return false, err
+	}
+
+	return true, nil
 }
 
 // Tokens returns every token of the account. More of them than the package

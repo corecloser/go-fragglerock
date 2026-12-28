@@ -40,7 +40,7 @@ func moved(t *testing.T, status int) (*httptest.Server, func() []string) {
 			return
 		}
 
-		_, _ = io.WriteString(w, `{}`)
+		_, _ = io.WriteString(w, granted(r, body))
 	}))
 	t.Cleanup(srv.Close)
 

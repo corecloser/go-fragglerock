@@ -315,6 +315,66 @@ func TestASuccessThatIsNotTheAPIs(t *testing.T) {
 	}
 }
 
+// A zone is the one asked for by the name it gives. A success that is JSON
+// and names no zone, or another, has the keys of none or of another: it is
+// not the zone read, nor the zone made.
+func TestAZoneThatIsNotTheOneAskedFor(t *testing.T) {
+	t.Parallel()
+
+	for body, same := range map[string]bool{
+		`{}`:                           false,
+		`{"name":null}`:                false,
+		`{"name":""}`:                  false,
+		`{"name":"example.com"}`:       false,
+		`{"name":"a.example.org"}`:     false,
+		`{"name":"example.org"}`:       true,
+		`{"name":"example.org."}`:      true,
+		`{"name":"EXAMPLE.org"}`:       true,
+		`{"name":"example.org","x":1}`: true,
+	} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, body)
+		}))
+		t.Cleanup(srv.Close)
+
+		reader, err := desec.NewReader(srv.Client(), srv.URL+"/api/v1/", "secret")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		writer, err := desec.NewWriter(srv.Client(), srv.URL+"/api/v1/", "secret")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		read, readErr := reader.GetDomain(t.Context(), "example.org")
+		made, madeErr := writer.CreateDomain(t.Context(), "example.org")
+
+		if same {
+			if readErr != nil || read == nil || madeErr != nil || made == nil {
+				t.Errorf(
+					"%s for example.org: read %+v, %v; made %+v, %v; want the zone twice",
+					body,
+					read,
+					readErr,
+					made,
+					madeErr,
+				)
+			}
+
+			continue
+		}
+
+		if !errors.Is(readErr, fragglerock.ErrUnexpected) || read != nil {
+			t.Errorf("%s for a zone read: %+v, err = %v, want none and ErrUnexpected", body, read, readErr)
+		}
+
+		if !errors.Is(madeErr, fragglerock.ErrUnexpected) || made != nil {
+			t.Errorf("%s for a zone made: %+v, err = %v, want none and ErrUnexpected", body, made, madeErr)
+		}
+	}
+}
+
 // A redirect to another host takes the request there and not the token:
 // the host is told apart by its port too, which net/http's own rule for
 // an Authorization header is not.
@@ -419,8 +479,27 @@ func TestWhatEachIsMadeOf(t *testing.T) {
 	}
 }
 
-// asked is a server that answers every request with an empty object and
-// says, in order, what was asked of it.
+// granted is what a server that grants every request answers: the zone asked
+// for, named as its path names it or as the body that creates it does, and an
+// empty object to anything else.
+func granted(r *http.Request, body []byte) string {
+	steps := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	last := steps[len(steps)-1]
+
+	switch {
+	case r.Method == http.MethodGet && len(steps) > 1 && steps[len(steps)-2] == "domains":
+		zone, _ := json.Marshal(map[string]string{"name": last})
+
+		return string(zone)
+	case r.Method == http.MethodPost && last == "domains":
+		return string(body)
+	default:
+		return `{}`
+	}
+}
+
+// asked is a server that grants every request and says, in order, what was
+// asked of it.
 func asked(t *testing.T) (*httptest.Server, func() []string) {
 	t.Helper()
 
@@ -429,7 +508,7 @@ func asked(t *testing.T) (*httptest.Server, func() []string) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests <- r.Method + " " + r.RequestURI
 
-		_, _ = io.WriteString(w, `{}`)
+		_, _ = io.WriteString(w, granted(r, nil))
 	}))
 	t.Cleanup(srv.Close)
 

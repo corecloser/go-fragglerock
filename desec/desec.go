@@ -185,12 +185,31 @@ func NewWriter(httpClient *http.Client, baseURL, token string) (*Writer, error) 
 // GetDomain returns the zone with its keys. The error of a zone the
 // account does not hold matches fragglerock.ErrNotFound.
 func (r *Reader) GetDomain(ctx context.Context, name string) (*Domain, error) {
-	var d Domain
-	if err := r.reads.Do(ctx, http.MethodGet, zonePath(name), nil, &d); err != nil {
+	var domain Domain
+	if err := r.reads.Do(ctx, http.MethodGet, zonePath(name), nil, &domain); err != nil {
 		return nil, err
 	}
 
-	return &d, nil
+	if err := domain.answers(http.MethodGet, zonePath(name), name); err != nil {
+		return nil, err
+	}
+
+	return &domain, nil
+}
+
+// answers refuses an answer that is not the zone asked for, by the name it
+// gives: a success that is JSON and no zone, or another zone, has the keys
+// of none, or of another. A name is compared as DNS reads one: whatever its
+// case, with the dot of the root or without.
+func (d *Domain) answers(method string, path []string, name string) error {
+	if strings.EqualFold(strings.TrimSuffix(d.Name, "."), strings.TrimSuffix(name, ".")) {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"%w: %s: %s %s/: the answer names the zone %q, and not %q",
+		fragglerock.ErrUnexpected, vendor, method, strings.Join(path, "/"), d.Name, name,
+	)
 }
 
 // ListRRsets returns every record set of the zone. More of them than the
@@ -205,6 +224,10 @@ func (r *Reader) ListRRsets(ctx context.Context, domain string) ([]RRset, error)
 func (w *Writer) CreateDomain(ctx context.Context, name string) (*Domain, error) {
 	var domain Domain
 	if err := w.writes.Do(ctx, http.MethodPost, zonePath(), map[string]string{"name": name}, &domain); err != nil {
+		return nil, err
+	}
+
+	if err := domain.answers(http.MethodPost, zonePath(), name); err != nil {
 		return nil, err
 	}
 
