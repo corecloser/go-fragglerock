@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -100,9 +101,10 @@ func connect(httpClient *http.Client, baseURL, token string) (*call.API, error) 
 // that is spent (X-RateLimit-Remaining is 0), or a body that says it is a
 // secondary rate limit, in its message or by the documentation it points
 // to. The wait is the Retry-After when there is one, and else the time
-// until the spent allowance is given again (X-RateLimit-Reset). It is zero
-// when the answer says neither: GitHub's documentation asks for a minute
-// at least then, and for longer after each refusal that follows.
+// until the spent allowance is given again (X-RateLimit-Reset): the
+// longest Duration, for a time further than one counts. It is zero when
+// the answer says neither: GitHub's documentation asks for a minute at
+// least then, and for longer after each refusal that follows.
 //
 // Limited reads the status and the header, and of a 403 they do not
 // settle the first 16 KiB of the body, which it waits for as any read of
@@ -185,12 +187,20 @@ func limitedBy(resp *http.Response, body func() []byte) (time.Duration, bool) {
 		return 0, true
 	}
 
+	// All digits, so the one error is of a number no int64 holds.
 	seconds, err := strconv.ParseInt(reset, 10, 64)
 	if err != nil {
-		return 0, true
+		return math.MaxInt64, true
 	}
 
-	return max(time.Until(time.Unix(seconds, 0)), 0), true
+	// Of the last seconds an int64 holds, time.Unix wraps to a time before
+	// the epoch, which would read as an allowance given again long ago.
+	again := time.Unix(seconds, 0)
+	if again.Before(time.Unix(0, 0)) {
+		return math.MaxInt64, true
+	}
+
+	return max(time.Until(again), 0), true
 }
 
 // message is what one of GitHub's refusals says, and "" for a body that is
@@ -410,16 +420,6 @@ func (w *Writer) toggle(ctx context.Context, path []string, on bool) error {
 	}
 
 	return w.write(ctx, method, path, nil, nil)
-}
-
-// listed is a list as a write sends it: one that is nil is sent as an
-// empty list, where JSON's null is another thing to GitHub.
-func listed[T any](items []T) []T {
-	if items == nil {
-		return []T{}
-	}
-
-	return items
 }
 
 // get reads one object.

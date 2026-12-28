@@ -114,8 +114,20 @@ func TestWhetherTheAccountHoldsAZone(t *testing.T) {
 		asked.Store(r.Method + " " + r.URL.Path + " as " + r.Header.Get("Authorization"))
 
 		switch r.URL.Path {
-		case "/api/v1/domains/example.org/":
+		case "/api/v1/domains/example.org/", "/api/v1/domains/EXAMPLE.org./":
 			_, _ = w.Write([]byte(`{"name":"example.org","keys":[]}`))
+		case "/api/v1/domains/rooted.org/":
+			_, _ = w.Write([]byte(`{"name":"Rooted.ORG.","keys":[]}`))
+		case "/api/v1/domains/other.org/":
+			_, _ = w.Write([]byte(`{"name":"another.org","keys":[]}`))
+		case "/api/v1/domains/longer.org/":
+			_, _ = w.Write([]byte(`{"name":"www.longer.org","keys":[]}`))
+		case "/api/v1/domains/unnamed.org/":
+			_, _ = w.Write([]byte(`{}`))
+		case "/api/v1/domains/down.org/":
+			_, _ = w.Write([]byte(`{"detail":"We are down for maintenance."}`))
+		case "/api/v1/domains/null.org/":
+			_, _ = w.Write([]byte(`null`))
 		case "/api/v1/domains/absent.org/":
 			http.Error(w, `{"detail":"Not found."}`, http.StatusNotFound)
 		case "/api/v1/domains/portal.org/":
@@ -145,8 +157,19 @@ func TestWhetherTheAccountHoldsAZone(t *testing.T) {
 		t.Errorf("a zone not held: %t, %v", held, hasErr)
 	}
 
-	// A success that is not the zone is not a zone held.
-	for _, name := range []string{"portal.org", "empty.org"} {
+	// The zone is the one asked by its name as DNS reads one: in any
+	// case, with the root's dot or without.
+	for _, name := range []string{"EXAMPLE.org.", "rooted.org"} {
+		if held, hasErr := admin.HasDomain(t.Context(), name); hasErr != nil || !held {
+			t.Errorf("%s: %t, %v; want a zone held", name, held, hasErr)
+		}
+	}
+
+	// A success that is not the zone is not a zone held: no JSON, JSON
+	// that names no zone, or one that names another.
+	for _, name := range []string{
+		"portal.org", "empty.org", "null.org", "unnamed.org", "down.org", "other.org", "longer.org",
+	} {
 		if held, hasErr := admin.HasDomain(t.Context(), name); held || !errors.Is(hasErr, fragglerock.ErrUnexpected) {
 			t.Errorf("%s: %t, %v; want false and ErrUnexpected", name, held, hasErr)
 		}

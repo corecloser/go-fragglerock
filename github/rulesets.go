@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+
+	"go.farcloser.world/fragglerock/internal/call"
 )
 
 // Ruleset is a ruleset that applies to a repository.
@@ -119,7 +121,7 @@ type RefNames struct {
 // wants the two.
 func (r RefNames) MarshalJSON() ([]byte, error) {
 	//nolint:wrapcheck // the encoder's own error, to the encoder that called
-	return json.Marshal(map[string][]string{"include": listed(r.Include), "exclude": listed(r.Exclude)})
+	return json.Marshal(map[string][]string{"include": call.Listed(r.Include), "exclude": call.Listed(r.Exclude)})
 }
 
 // CreateRuleset makes a ruleset of the repository, and returns it as
@@ -143,7 +145,7 @@ func (w *Writer) UpdateRuleset(
 func ruleset(
 	ctx context.Context, writer *Writer, method string, path []string, definition RulesetDefinition,
 ) (*Ruleset, error) {
-	definition.Rules = listed(definition.Rules)
+	definition.Rules = call.Listed(definition.Rules)
 
 	var made Ruleset
 	if err := writer.write(ctx, method, path, definition, &made); err != nil {

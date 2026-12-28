@@ -100,6 +100,7 @@ func TestPutRRsetsIsOneBulkRequest(t *testing.T) {
 	sets := []desec.RRset{
 		{Subname: "www", Type: "CNAME", TTL: 3600, Records: []string{"site.pages.dev."}},
 		{Subname: "old", Type: "A", TTL: 3600, Records: []string{}},
+		{Subname: "older", Type: "A", TTL: 3600},
 	}
 
 	if err := c.PutRRsets(t.Context(), "example.org", sets); err != nil {
@@ -110,8 +111,15 @@ func TestPutRRsetsIsOneBulkRequest(t *testing.T) {
 		t.Fatalf("calls=%d method=%s path=%s", calls, method, path)
 	}
 
-	if len(body) != 2 || body[1].Records == nil || len(body[1].Records) != 0 {
+	// The decoder leaves a list nil for JSON's null, which is no empty
+	// array to deSEC.
+	if len(body) != 3 || body[1].Records == nil || len(body[1].Records) != 0 ||
+		body[2].Records == nil || len(body[2].Records) != 0 {
 		t.Fatalf("deletion must be sent as an empty records array, got %+v", body)
+	}
+
+	if sets[2].Records != nil {
+		t.Fatalf("the caller's set was given records: %+v", sets[2])
 	}
 
 	if err := c.PutRRsets(t.Context(), "example.org", nil); err != nil || calls != 1 {
@@ -268,22 +276,42 @@ func TestARefusalKeepsTheStartOfItsBody(t *testing.T) {
 	}
 }
 
-// An answer that is a success and no JSON is not taken for one.
+// An answer that is a success and no JSON is not taken for one, and
+// neither is JSON's null, which is no zone and no list: nothing is
+// returned of either.
 func TestASuccessThatIsNotTheAPIs(t *testing.T) {
 	t.Parallel()
 
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "<html>a portal</html>")
-	}))
-	defer srv.Close()
+	for _, body := range []string{"<html>a portal</html>", "null", " null\n"} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, body)
+		}))
+		t.Cleanup(srv.Close)
 
-	c, err := desec.NewReader(srv.Client(), srv.URL+"/api/v1/", "secret")
-	if err != nil {
-		t.Fatal(err)
-	}
+		c, err := desec.NewReader(srv.Client(), srv.URL+"/api/v1/", "secret")
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	if _, err = c.GetDomain(t.Context(), "example.org"); !errors.Is(err, fragglerock.ErrUnexpected) {
-		t.Fatalf("err = %v, want ErrUnexpected", err)
+		zone, err := c.GetDomain(t.Context(), "example.org")
+		if !errors.Is(err, fragglerock.ErrUnexpected) || zone != nil {
+			t.Errorf("%q for a zone: %+v, err = %v, want none and ErrUnexpected", body, zone, err)
+		}
+
+		sets, err := c.ListRRsets(t.Context(), "example.org")
+		if !errors.Is(err, fragglerock.ErrUnexpected) || sets != nil {
+			t.Errorf("%q for a list: %+v, err = %v, want none and ErrUnexpected", body, sets, err)
+		}
+
+		writer, err := desec.NewWriter(srv.Client(), srv.URL+"/api/v1/", "secret")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		made, err := writer.CreateDomain(t.Context(), "example.org")
+		if !errors.Is(err, fragglerock.ErrUnexpected) || made != nil {
+			t.Errorf("%q for a zone made: %+v, err = %v, want none and ErrUnexpected", body, made, err)
+		}
 	}
 }
 

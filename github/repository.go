@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+
+	"go.farcloser.world/fragglerock/internal/call"
 )
 
 // Repository is a repository's settings.
@@ -230,6 +232,6 @@ func (w *Writer) SetPrivateVulnerabilityReporting(ctx context.Context, owner, re
 // leaves it with no topic.
 func (w *Writer) ReplaceTopics(ctx context.Context, owner, repo string, names []string) error {
 	return w.write(
-		ctx, http.MethodPut, within(owner, repo, "topics"), map[string][]string{"names": listed(names)}, nil,
+		ctx, http.MethodPut, within(owner, repo, "topics"), map[string][]string{"names": call.Listed(names)}, nil,
 	)
 }

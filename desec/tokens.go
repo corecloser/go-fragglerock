@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"go.farcloser.world/fragglerock"
 	"go.farcloser.world/fragglerock/internal/call"
@@ -91,19 +92,27 @@ func NewAdmin(httpClient *http.Client, baseURL, token string) (*Admin, error) {
 // HasDomain reports whether the account holds the zone: a policy can name
 // only a zone that exists.
 func (a *Admin) HasDomain(ctx context.Context, name string) (bool, error) {
-	// The answer is read as the zone it is to be: a success that is
-	// anything else, a portal's page for one, is not a zone held.
+	// The answer is read as the zone it is to be, and is that zone by the
+	// name it gives: a success that is anything else, a portal's page for
+	// one or JSON that is no zone, is not a zone held.
 	var held Domain
 
 	err := a.manages.Do(ctx, http.MethodGet, zonePath(name), nil, &held)
 
 	switch {
-	case err == nil:
-		return true, nil
 	case errors.Is(err, fragglerock.ErrNotFound):
 		return false, nil
-	default:
+	case err != nil:
 		return false, err
+	// As DNS reads a name: whatever its case, with the dot of the root
+	// or without.
+	case !strings.EqualFold(strings.TrimSuffix(held.Name, "."), strings.TrimSuffix(name, ".")):
+		return false, fmt.Errorf(
+			"%w: %s: GET %s/: the answer names the zone %q, and not %q",
+			fragglerock.ErrUnexpected, vendor, strings.Join(zonePath(name), "/"), held.Name, name,
+		)
+	default:
+		return true, nil
 	}
 }
 

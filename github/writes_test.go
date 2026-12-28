@@ -719,6 +719,34 @@ func TestEachWriteReturnsItsRefusal(t *testing.T) {
 	}
 }
 
+// A write that returns what GitHub made returns nothing of an answer that
+// is JSON's null: it is ErrUnexpected. A write that returns nothing reads
+// no answer, and is made by that one as by any.
+func TestWhatAWriteMakesOfAnAnswerThatIsNull(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range everyWrite() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			writer, _ := taking(t, map[string]answer{test.path: {body: "null"}})
+
+			got, err := test.do(t.Context(), writer)
+
+			switch {
+			case test.want == nil && err != nil:
+				t.Errorf("err = %v, of a write that reads no answer", err)
+			case test.want != nil && !errors.Is(err, fragglerock.ErrUnexpected):
+				t.Errorf("err = %v, want ErrUnexpected", err)
+			}
+
+			if value := reflect.ValueOf(got); value.IsValid() && !value.IsNil() {
+				t.Errorf("returned %#v of it", got)
+			}
+		})
+	}
+}
+
 // A write GitHub answers with a 301, a 302 or a 303 is refused with that
 // status, after the one request: net/http would follow it with a GET, and
 // what that read answers is not what the write made. GitHub answers so a

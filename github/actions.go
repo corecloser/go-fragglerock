@@ -3,6 +3,8 @@ package github
 import (
 	"context"
 	"net/http"
+
+	"go.farcloser.world/fragglerock/internal/call"
 )
 
 // ActionsPermissions is whether GitHub Actions runs in a repository, and
@@ -128,7 +130,7 @@ func (w *Writer) SetWorkflowPermissions(
 // SetSelectedActions sets which actions may run in the repository, whose
 // allowed actions are "selected": GitHub refuses it of any other.
 func (w *Writer) SetSelectedActions(ctx context.Context, owner, repo string, selected SelectedActions) error {
-	selected.PatternsAllowed = listed(selected.PatternsAllowed)
+	selected.PatternsAllowed = call.Listed(selected.PatternsAllowed)
 
 	return w.write(
 		ctx, http.MethodPut, within(owner, repo, "actions", "permissions", "selected-actions"), selected, nil,

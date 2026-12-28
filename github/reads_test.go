@@ -587,6 +587,32 @@ func TestEachReadReturnsItsRefusal(t *testing.T) {
 	}
 }
 
+// A success that is JSON's null is no answer GitHub documents for a read,
+// with space around it or without: it is ErrUnexpected, and nothing is
+// read of it.
+func TestEachReadRefusesAnAnswerThatIsNull(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range everyRead() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			for _, body := range []string{"null", " \tnull\r\n"} {
+				reader, _ := answering(t, map[string]answer{test.path: {body: body}})
+
+				got, err := test.ask(t.Context(), reader)
+				if !errors.Is(err, fragglerock.ErrUnexpected) {
+					t.Errorf("%q: err = %v, want ErrUnexpected", body, err)
+				}
+
+				if value := reflect.ValueOf(got); value.IsValid() && !value.IsZero() {
+					t.Errorf("%q: read %#v of it", body, got)
+				}
+			}
+		})
+	}
+}
+
 // What GitHub says by the status alone is read from it: a success is a
 // yes, a 404 a no, and any other refusal an error.
 func TestWhatGitHubSaysByTheStatusAlone(t *testing.T) {
