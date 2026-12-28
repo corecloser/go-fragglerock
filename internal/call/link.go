@@ -7,18 +7,18 @@ import (
 )
 
 // Link returns the target of the link the answer's Link header gives for
-// the relation (RFC 8288), as the vendor wrote it, and "" when it gives
-// none.
-func Link(header http.Header, relation string) string {
+// the relation (RFC 8288), as the vendor wrote it, and whether it gives
+// one: a target may be empty, which names the page the answer is of.
+func Link(header http.Header, relation string) (string, bool) {
 	for _, value := range header.Values("Link") {
 		for target, parameters := range links(value) {
 			if related(parameters, relation) {
-				return target
+				return target, true
 			}
 		}
 	}
 
-	return ""
+	return "", false
 }
 
 // links gives the links of one value of the header, each as its target
@@ -49,7 +49,8 @@ func links(value string) iter.Seq2[string, string] {
 }
 
 // related reports whether a link's parameters name the relation. A rel
-// holds one relation or several, with spaces between them.
+// holds one relation or several, with spaces between them, and a link has
+// the one rel: RFC 8288 has a parser ignore every rel after the first.
 func related(parameters, relation string) bool {
 	for parameters != "" {
 		one := parameters
@@ -70,6 +71,8 @@ func related(parameters, relation string) bool {
 				return true
 			}
 		}
+
+		return false
 	}
 
 	return false

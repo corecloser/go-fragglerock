@@ -18,6 +18,10 @@
 // It is the write's error, a [fragglerock.Error] of that status, which
 // does not say whether the vendor made the write: a 303 may answer one
 // that was made.
+//
+// A list comes whole up to a hundred pages, 50,000 items at the 500 a page
+// deSEC gives, and an answer up to 8 MiB: past either the error is
+// fragglerock.ErrUnexpected, and never a part of the list.
 package desec
 
 import (
@@ -39,6 +43,10 @@ const maxResponseBytes = 8 << 20
 
 // vendor is deSEC's name, as an error says it.
 const vendor = "deSEC"
+
+// maxPages is how many pages of a list are read: a longer list is not read
+// to its end.
+const maxPages = 100
 
 // connect returns deSEC's API under a token. Every path of it ends with a
 // slash.
@@ -67,7 +75,7 @@ func list[T any](ctx context.Context, api *call.API, path []string) ([]T, error)
 
 	asked := map[string]bool{}
 
-	for {
+	for range maxPages {
 		asked[cursor] = true
 
 		var page []T
@@ -79,8 +87,8 @@ func list[T any](ctx context.Context, api *call.API, path []string) ([]T, error)
 
 		all = append(all, page...)
 
-		next := call.Link(header, "next")
-		if next == "" {
+		next, more := call.Link(header, "next")
+		if !more {
 			return all, nil
 		}
 
@@ -93,7 +101,7 @@ func list[T any](ctx context.Context, api *call.API, path []string) ([]T, error)
 		}
 
 		// Without this, pages that name one another as the next, or one
-		// that names itself, are read for ever.
+		// that names itself, are read until the bound.
 		if following == "" || asked[following] {
 			return nil, fmt.Errorf(
 				"%w: %s: GET %s/: the page after cursor %q is said to be at %q, which was read already",
@@ -103,6 +111,11 @@ func list[T any](ctx context.Context, api *call.API, path []string) ([]T, error)
 
 		cursor = following
 	}
+
+	return nil, fmt.Errorf(
+		"%w: %s: GET %s/: the list is longer than the %d pages read of one",
+		fragglerock.ErrUnexpected, vendor, strings.Join(path, "/"), maxPages,
+	)
 }
 
 // Reader reads the zones of one deSEC account. Any token of the account
@@ -179,8 +192,8 @@ func (r *Reader) GetDomain(ctx context.Context, name string) (*Domain, error) {
 	return &d, nil
 }
 
-// ListRRsets returns every record set of the zone, however many pages
-// deSEC gives them in.
+// ListRRsets returns every record set of the zone. More of them than the
+// package reads of a list is an error, as its documentation says.
 func (r *Reader) ListRRsets(ctx context.Context, domain string) ([]RRset, error) {
 	return list[RRset](ctx, r.reads, zonePath(domain, "rrsets"))
 }

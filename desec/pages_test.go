@@ -98,14 +98,24 @@ func paged(t *testing.T, items int, item func(index int) any) (*httptest.Server,
 	}
 }
 
-// A list comes whole, whatever number of pages deSEC gives it in, and in
-// deSEC's order: one request for a list of one page, one for each page of
-// a longer one, and none without a cursor, which deSEC refuses for a long
-// list.
-func TestAListIsReadPageAfterPage(t *testing.T) {
-	t.Parallel()
+// named is the name of each item of a list, and nil of a list that is nil.
+func named[T any](items []T, name func(item T) string) []string {
+	if items == nil {
+		return nil
+	}
 
-	lists := map[string]func(t *testing.T, srv *httptest.Server) (names []string, err error){
+	names := make([]string, 0, len(items))
+	for _, item := range items {
+		names = append(names, name(item))
+	}
+
+	return names
+}
+
+// lists is what reads each of the package's lists from a server, by its
+// items' names.
+func lists() map[string]func(t *testing.T, srv *httptest.Server) (names []string, err error) {
+	return map[string]func(t *testing.T, srv *httptest.Server) (names []string, err error){
 		"record sets": func(t *testing.T, srv *httptest.Server) ([]string, error) {
 			t.Helper()
 
@@ -116,12 +126,7 @@ func TestAListIsReadPageAfterPage(t *testing.T) {
 
 			sets, err := client.ListRRsets(t.Context(), "example.org")
 
-			names := make([]string, 0, len(sets))
-			for _, set := range sets {
-				names = append(names, set.Subname)
-			}
-
-			return names, err
+			return named(sets, func(set desec.RRset) string { return set.Subname }), err
 		},
 		"tokens": func(t *testing.T, srv *httptest.Server) ([]string, error) {
 			t.Helper()
@@ -133,12 +138,7 @@ func TestAListIsReadPageAfterPage(t *testing.T) {
 
 			tokens, err := admin.Tokens(t.Context())
 
-			names := make([]string, 0, len(tokens))
-			for _, token := range tokens {
-				names = append(names, token.Name)
-			}
-
-			return names, err
+			return named(tokens, func(token desec.Token) string { return token.Name }), err
 		},
 		"policies": func(t *testing.T, srv *httptest.Server) ([]string, error) {
 			t.Helper()
@@ -150,14 +150,25 @@ func TestAListIsReadPageAfterPage(t *testing.T) {
 
 			policies, err := admin.Policies(t.Context(), "3a6b94b5-d20e-40bd-a7cc-521f5c79fab3")
 
-			names := make([]string, 0, len(policies))
-			for _, policy := range policies {
-				names = append(names, *policy.Subname)
-			}
-
-			return names, err
+			return named(policies, func(policy desec.Policy) string { return *policy.Subname }), err
 		},
 	}
+}
+
+// numbered is the item at an index of a list, which reads as an item of
+// any of the three: the name is where each of them has one.
+func numbered(index int) any {
+	name := "n" + strconv.Itoa(index)
+
+	return map[string]any{"subname": name, "name": name, "type": "TXT", "records": []string{}}
+}
+
+// A list comes whole, whatever number of pages deSEC gives it in, and in
+// deSEC's order: one request for a list of one page, one for each page of
+// a longer one, and none without a cursor, which deSEC refuses for a long
+// list.
+func TestAListIsReadPageAfterPage(t *testing.T) {
+	t.Parallel()
 
 	asked := map[int][]string{
 		0:    {""},
@@ -167,18 +178,12 @@ func TestAListIsReadPageAfterPage(t *testing.T) {
 		1203: {"", "500", "1000"},
 	}
 
-	for what, read := range lists {
+	for what, read := range lists() {
 		for items, cursors := range asked {
 			t.Run(what+" "+strconv.Itoa(items), func(t *testing.T) {
 				t.Parallel()
 
-				srv, seen := paged(t, items, func(index int) any {
-					name := "n" + strconv.Itoa(index)
-
-					// One item reads as any of the three: the name is
-					// where each of them has one.
-					return map[string]any{"subname": name, "name": name, "type": "TXT", "records": []string{}}
-				})
+				srv, seen := paged(t, items, numbered)
 
 				names, err := read(t, srv)
 				if err != nil {
@@ -200,6 +205,54 @@ func TestAListIsReadPageAfterPage(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A list that goes on past the hundred pages read of one is an error, and
+// no part of it comes: a deSEC that names a new page after every page is
+// not read for ever.
+func TestAListLongerThanIsRead(t *testing.T) {
+	t.Parallel()
+
+	for what, read := range lists() {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+
+			// One item more than the hundred pages hold.
+			srv, seen := paged(t, 100*pageSize+1, numbered)
+
+			names, err := read(t, srv)
+			if !errors.Is(err, fragglerock.ErrUnexpected) || names != nil {
+				t.Fatalf("%d items, err = %v, want none and ErrUnexpected", len(names), err)
+			}
+
+			if got := len(seen()); got != 100 {
+				t.Errorf("%d requests, want 100", got)
+			}
+		})
+	}
+}
+
+// A list that holds exactly what a hundred pages hold is read whole: the
+// bound is on what is past them.
+func TestAListAsLongAsIsRead(t *testing.T) {
+	t.Parallel()
+
+	for what, read := range lists() {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+
+			srv, seen := paged(t, 100*pageSize, numbered)
+
+			names, err := read(t, srv)
+			if err != nil || len(names) != 100*pageSize {
+				t.Fatalf("%d items, %v", len(names), err)
+			}
+
+			if got := len(seen()); got != 100 {
+				t.Errorf("%d requests, want 100", got)
+			}
+		})
 	}
 }
 
@@ -235,6 +288,7 @@ func TestAListWhoseNextPageIsNotANewOne(t *testing.T) {
 		"the first page":    {map[string]string{"*": `<` + rrsets + `?cursor=>; rel="next"`}, 1},
 		"no cursor":         {map[string]string{"*": `<` + rrsets + `>; rel="next"`}, 1},
 		"no URL":            {map[string]string{"*": `<https://desec.io/%zz?cursor=abc>; rel="next"`}, 1},
+		"no target":         {map[string]string{"*": `<>; rel="next"`}, 1},
 		"a ring of two":     {ring(rrsets, "a", "b"), 3},
 		"a ring of three":   {ring(rrsets, "a", "b", "c"), 4},
 		"back to the first": {map[string]string{"": `<` + rrsets + `?cursor=a>; rel="next"`, "a": `<` + rrsets + `?cursor=>; rel="next"`}, 2},

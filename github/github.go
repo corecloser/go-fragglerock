@@ -18,7 +18,9 @@
 // status GitHub gives it, and [Limited] tells one from the answer alone,
 // for a client that waits.
 //
-// A list comes whole, however many pages GitHub gives it in.
+// A list comes whole up to a hundred pages, 10,000 items at the hundred a
+// page GitHub gives, and an answer up to 8 MiB: past either the error is
+// fragglerock.ErrUnexpected, and never a part of the list.
 package github
 
 import (
@@ -308,8 +310,8 @@ func list[T any](ctx context.Context, api *call.API, path []string, query url.Va
 
 		all = append(all, got.items...)
 
-		next := call.Link(header, "next")
-		if next == "" {
+		next, more := call.Link(header, "next")
+		if !more {
 			return all, nil
 		}
 
