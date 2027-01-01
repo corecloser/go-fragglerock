@@ -1,6 +1,6 @@
 # go-fragglerock
 
-Clients for the vendors Farcloser's infrastructure talks to, one package per vendor:
+Typed clients for the APIs of vendors, one package per vendor:
 
 | Package | Vendor | What it covers |
 | --- | --- | --- |
